@@ -146,7 +146,8 @@ Previous values: KES 3,000/cylinder, KES 250/kg. Updated April 2026.
 | LPG | 2.98 kg/kg | ✅ |
 | Biomass | 1.83 kg/kg | ✅ |
 | Electric | 0.4 kg/kWh | 🟡 |
-| Mixed | 50/50 split | 🟡 |
+| Mixed | Equal share of spend per selected fuel, unless cylinders or kg are entered | 🟡 |
+| Fuel prices for CO2 estimate | Firewood/charcoal KES 15 / TZS 250 per kg; electricity KES 25 / TZS 400 per kWh | 🔴 Rough guesses |
 
 ---
 
@@ -182,6 +183,31 @@ Sent to experts April 2026. Not integrated into tool until critical gaps address
 
 ---
 
+## 14. Values that were hard-coded in the code (named in v0.6.2-dev)
+
+These numbers were already used by the calculations but were not in this register. They now live in `src/engine/assumptions.js` with the same values.
+
+| Assumption | Value | Status |
+|-----------|-------|--------|
+| Main meal (lunch, dinner) share of daily energy | 50% each | 🟡 |
+| Light meal (breakfast, teas) share | 10% each | 🟡 |
+| Ground area per Scheffler dish | 16 m² × 2.5 spacing = 40 m² | 🟡 |
+| Minimum Scheffler dishes | 2 | 🟡 |
+| Scheffler kitchen modifications | KES 200,000 | 🟡 |
+| Scheffler O&M | KES 15,000/dish/yr + KES 60,000/yr | 🟡 |
+| Scheffler solar fraction, other meal patterns | 35% | 🟡 |
+| PV inverter oversize | 1.1 × array | 🟡 |
+| PV O&M | KES 5,000/kW/yr + KES 30,000 (battery) or 20,000 (LPG) /yr | 🟡 |
+| PV + Battery: battery size, solar fraction | 60% of daily energy, 85% | 🟡 |
+| PV + LPG: array, battery | 50% and 15% of daily energy | 🟡 |
+| PV + LPG solar fraction | daytime meals / all meals × 0.60, max 55% | 🟡 |
+| Induction burners | 2 per 200 diners, minimum 2 | 🟡 |
+| Cookware sets | 1 per 400 diners | 🟡 |
+
+Known model limitations (not changed, for discussion): the 8% discount rate is not used (all totals are undiscounted); the Scheffler "lunch only" fraction (65%) also applies when breakfast is served; PV + LPG counts teas as meals when working out the daytime share.
+
+---
+
 ## Change Log
 
 | Version | Changes |
@@ -194,6 +220,7 @@ Sent to experts April 2026. Not integrated into tool until critical gaps address
 | v0.5.1 | School type→days/week, full results translation, clean restart, dead fields |
 | v0.6 | Mobile responsive. Plain language. Collapsible results. CTA. Space range picker. LPG auto-estimate. Shading default flipped. All remaining English translated. Hooks fixes. Pre-compiled HTML. GitHub Pages deploy. |
 | v0.6.1 | LPG pricing: KES 3,000→2,500/cylinder, KES 250→192/kg (Asulmas vendor data). Parabolic reflector data gap analysis initiated. |
+| v0.6.2-dev | The code now actually uses the v0.6.1 LPG prices (it still used 3,000 and 250). Mixed-fuel CO2 shares spend equally across selected fuels. Scheffler is flagged "conditional" when the dishes need more space than selected. Section 14 added. |
 
 ---
 

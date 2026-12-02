@@ -1,0 +1,16 @@
+{
+  "name": "solar-solution-finder",
+  "version": "0.6.2-dev",
+  "private": true,
+  "description": "Screening tool comparing solar cooking options for schools in Kenya and Tanzania",
+  "license": "CC-BY-NC-4.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check",
+    "test": "node --test tests/engine.test.js && node build.mjs --check",
+    "test:e2e": "node tests/e2e.cjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

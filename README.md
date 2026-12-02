@@ -1,48 +1,57 @@
 # Solar Cooking Solution Finder ☀️🍳
 
-Screening tool for school administrators in Kenya and Tanzania to assess solar cooking solutions — comparing costs, payback, and practical requirements across solar thermal (Scheffler) and solar PV.
+Screening tool for school administrators in Kenya and Tanzania to compare solar cooking solutions (Scheffler solar thermal, PV + battery, PV + LPG) against what the school spends on fuel today, using the same metrics for each.
 
-## Status: Prototype v0.5.1 (March 2026)
+**Live tool:** https://erwinjason-design.github.io/solar-solution-finder/
 
-Working prototype with validated economics and full bilingual support. v0.5.1 addresses 12 issues from code review. Key assumptions (MJ/meal, PV costs) need expert validation.
+**Status:** Prototype v0.6.2-dev. Key assumptions (energy per meal, PV prices) still need expert validation; see `docs/assumptions.md`.
 
-## What it does
+## Use it
 
-- 6-step form (~10 min): location, headcount, meals, menu, site, fuel costs
-- Compares 3 solutions with CAPEX, energy cost/meal, payback, 30yr TCO
-- All figures in school's local currency (KES or TZS)
-- Flags induction requirements and energy priority tradeoffs
-- Fully bilingual (English + Swahili) including results
-- Export: Copy Summary, Share via WhatsApp
+Open `index.html` in any browser. It is a single file with everything inside (React included), so it works offline, from a USB stick, or from GitHub Pages. Only the font is loaded from the internet, and the page falls back to the system font without it.
 
-## Solutions
+## Change it
 
-| Solution | Payback | Cookware change? |
-|----------|---------|-----------------|
-| **Scheffler + LPG** | 5-10 yr | No |
-| **PV + Battery** | 10-18 yr | Yes (induction) |
-| **PV + LPG** | 12-25 yr | Yes (induction) |
+`index.html` is **generated**. Edit the files in `src/`, then rebuild:
 
-## Files
+```
+node build.mjs        # writes index.html (needs Node 18+, no npm install)
+npm test              # calculation tests
+```
 
-| File | Description |
-|------|-------------|
-| `01_project_spec.md` | Scope, approach, status |
-| `02_decision_tree.md` | Assessment flow, calculations |
-| `03_assumptions.md` | All assumptions with status |
-| `solution-finder.jsx` | React prototype (Claude.ai) |
-| `solar-cooking-solution-finder.html` | Standalone (any browser) |
+| Folder / file | What is in it |
+|---|---|
+| `src/engine/assumptions.js` | **Every number the calculations use** (prices, lifetimes, factors). Change values here. |
+| `src/engine/data.js` | Foods, regions and their sunshine, currencies, meal times |
+| `src/engine/calculate.js` | The calculations: clean inputs → demand → cost and CO2 → size and cost each option → rank |
+| `src/engine/recommendation.js` | The recommendation paragraph |
+| `src/i18n.js` | All English and Swahili text |
+| `src/ui/` | The screens: `steps.js` (questions), `results.js`, `components.js`, `app.js`, `theme.js` |
+| `src/export.js`, `src/content-tips.js` | Copy / WhatsApp summary, cooking tips |
+| `src/shell.html` | Page template that `build.mjs` fills in |
+| `vendor/` | React 18.2.0 (MIT licence) |
+| `tests/` | `engine.test.js` (calculations), `e2e.cjs` (clicks through the real page in a browser) |
+| `docs/` | Project spec, decision tree, assumptions register (current versions) |
+| `archive/` | Older versions of the app and documents, kept for reference |
+
+### Browser test
+
+```
+npm install --no-save playwright
+npx playwright install chromium
+node tests/e2e.cjs
+```
+
+It fills in the form on desktop and phone sizes, in English and Swahili, with awkward inputs, and fails on any page error or on text like `NaN`, `undefined` or `**`.
 
 ## Before school testing
 
 1. 🔴 MJ/meal values from ISC experts
-2. 🔴 Real PV vendor quotes (30-80kW off-grid)
-3. 🟡 Swahili review by native speaker
+2. 🔴 Real PV vendor quotes (30–80 kW off-grid)
+3. 🟡 Swahili review by a native speaker (cooking tips are still English only)
+4. 🟡 Regional contact list for next steps
+5. 🟡 Parabolic reflector data from experts
 
-## License
+## Licence
 
-This work is licensed under a [Creative Commons Attribution-NonCommercial 4.0 International License](https://creativecommons.org/licenses/by-nc/4.0/).
-
-You are free to share and adapt this material for non-commercial purposes, provided you give appropriate credit and indicate if changes were made.
-
-© 2026 [Jason Erwin]
+CC BY-NC 4.0, see `LICENSE.txt`. © 2026 Jason Erwin and contributors. React is © Meta Platforms, Inc., MIT licence (`vendor/REACT-LICENSE.txt`).
