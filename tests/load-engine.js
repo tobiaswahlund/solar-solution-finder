@@ -11,7 +11,7 @@ function loadEngine() {
   const exportNames = ["normalizeInputsForTest", "calculateDemand", "ASSUMPTIONS", "LIVE_DATA", "FOOD_ENERGY", "CURRENCIES", "currencyFor", "convertAmount", "electricityDefault", "fxInfo", "MEAL_TIMES", "NO_PAYBACK", "VENDORS",
     "REGION_IRRADIANCE_MONTHLY", "regionsFor", "findRegion", "parseCoordinates", "annualFromMonthly", "solutionName",
     "normalizeMealTimes", "isSolarMeal", "checkDishPlan", "dishPlanOk", "mealsPerWeek", "evenSplit", "normalizeElectricity",
-    "normalizeInputs", "calculateResults", "SCHOOL_CALENDAR", "calendarSummary", "schoolDays", "inductionKitchen", "hourlyLoad", "samLoadCSV", "mealPlanCSV", "shareSlots", "generateRecommendation", "formatPayback", "t", "T"];
+    "normalizeInputs", "calculateResults", "SCHOOL_CALENDAR", "calendarSummary", "schoolDays", "inductionKitchen", "ecookerKitchen", "otherLoad", "parseLoadFile", "convertAmount", "hourlyLoad", "samLoadCSV", "mealPlanCSV", "shareSlots", "generateRecommendation", "formatPayback", "t", "T"];
   const ctx = vm.createContext({ console });
   vm.runInContext(`${code}\n;globalThis.__exports = { ${exportNames.join(", ")} };`, ctx);
   return ctx.__exports;

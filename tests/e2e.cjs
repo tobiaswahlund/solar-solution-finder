@@ -78,6 +78,7 @@ async function fillElectricity(page, o = {}) {
   await page.locator('input[name="generator"]').nth(1).check();
   // Tanzania has no default price: the school enters it
   if (o.grid !== "no" && (await page.getByTestId("price-input").inputValue()) === "") await page.getByTestId("price-input").fill("357");
+  if (o.afterElectricity) await o.afterElectricity(page);
 }
 
 const tests = [];
@@ -287,13 +288,26 @@ test("dish shares in percent, area help and electricity questions", async browse
   assert.match(await page.getByTestId("price-note").innerText(), /Your own price is used/);
   await page.getByTestId("outage-input").fill("6");
   await page.getByTestId("outage-hours").fill("3");
+  await page.getByTestId("grid-fixed").fill("1500");
+  await page.getByLabel("Can the school sell surplus solar power to the grid?").selectOption("no");
   assert.match(await page.innerText("#root"), /about 3\.5 outages a month, each about 2\.4 hours/);
   await page.locator('input[name="solar"]').nth(0).check();
   await page.locator('input[name="battery"]').nth(0).check();
   assert.equal(await cont.isDisabled(), true); // capacities are required
   await page.getByTestId("solar-kw").fill("5");
+  assert.equal(await page.getByText("Number of panels").count(), 0);
+  await page.getByTestId("solar-inverter").fill("5");
+  await page.getByLabel("Type of panels").selectOption("mono");
+  await page.getByLabel("Which way the panels face").selectOption("north");
+  await page.getByTestId("solar-tilt").fill("10");
   await page.getByTestId("battery-kwh").fill("10");
   await page.getByLabel("Battery type").selectOption("lifepo4");
+  assert.equal(await page.getByText("Other information about the system").count(), 0);
+  await page.getByLabel("Battery bank voltage").selectOption("48");
+  await page.getByTestId("battery-power").fill("5");
+  await page.getByTestId("battery-min-soc").fill("20");
+  await page.getByLabel("How the battery is connected").selectOption("dc");
+  await page.getByTestId("battery-year").fill("2022");
   assert.equal(await cont.isDisabled(), false); // the generator question is optional (blank = no generator)
   await page.locator('input[name="generator"]').nth(0).check();
   assert.equal(await cont.isDisabled(), true); // the diesel spend is required
@@ -326,6 +340,8 @@ test("dish shares in percent, area help and electricity questions", async browse
   const body = await page.innerText("#root");
   assert.match(body, /unmet electrical needs/);
   assert.match(await page.getByTestId("generator-result").innerText(), /KES 20,000 a month on diesel\. 100 litres a month is about 268 kg CO₂/);
+  assert.match(await page.getByTestId("kitchen-grid").innerText(), /KES 32\/kWh, KES 1,500\/month, no, days per month without power 6, 3 h/);
+  assert.match(await page.getByTestId("kitchen-battery").innerText(), /10 kWh, Lithium iron phosphate \(LiFePO4\), 48 V, 5 kW, lowest charge level allowed 20%, DC, 2022/);
   assert.equal(await page.getByTestId("co2-missing").count(), 0);
   assert.doesNotMatch(body, BAD_TEXT);
   assert.deepEqual(errors, []);
@@ -356,6 +372,9 @@ test("pot list, hobs and the hourly file for SAM", async browser => {
   assert.match(await page.getByTestId("kitchen-pots").innerText(), /needs about 210 litres .* Your induction pots hold 100 litres\. New 100-litre pots needed: 2/);
   assert.match(await page.getByTestId("kitchen-hobs").innerText(), /induction hobs of 8 kW\. The most demanding meal is lunch/);
   assert.match(await page.getByTestId("kitchen-year").innerText(), /on 235 school days \(Kenya school calendar\)/);
+  assert.match(await page.getByTestId("kitchen-ecooker").innerText(), /Built-in e-cookers instead: [\d,]+ L of pots for [\d,]+ people \(0\.8 L each\): \d+ × 200 L/);
+  // the e-cooker row: own pots, price from the invoice
+  assert.match(await page.getByTestId("ecooker-info-90").innerText(), /Ecobora invoice of April 2026 with 16% VAT/);
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-sam").click()]);
   assert.equal(download.suggestedFilename(), "school-cooking-load-kenya-8760-kW.csv");
   const text = require("fs").readFileSync(await download.path(), "utf8");
@@ -371,22 +390,23 @@ test("PV coverage buttons recompute the results", async browser => {
   const { page, errors } = await open(browser);
   await fillForm(page, { fuelCost: 150000 });
   assert.equal(await page.getByTestId("coverage-90").getAttribute("aria-pressed"), "true");
-  assert.match(await page.innerText("#root"), /Solar PV 90% \+ LPG/);
+  assert.match(await page.innerText("#root"), /Solar PV 90% \+ induction \+ LPG/);
   assert.match(await page.innerText("#root"), /Total cost\/meal/);
   // levels toggle on and off; each one that is on gets its own row
   await page.getByTestId("coverage-100").click();
   let body = await page.innerText("#root");
-  assert.match(body, /Solar PV \+ Battery \(full coverage\)/);
-  assert.match(body, /Solar PV 90% \+ LPG/);
+  assert.match(body, /Solar PV \+ Battery \+ induction \(full coverage\)/);
+  assert.match(body, /Solar PV 90% \+ induction \+ LPG/);
   await page.getByTestId("coverage-90").click();
   assert.equal(await page.getByTestId("coverage-90").getAttribute("aria-pressed"), "false");
-  assert.doesNotMatch(await page.innerText("#root"), /Solar PV 90% \+ LPG/);
+  assert.doesNotMatch(await page.innerText("#root"), /Solar PV 90% \+ induction \+ LPG/);
   await page.getByTestId("coverage-100").click(); // the last one stays on
   assert.equal(await page.getByTestId("coverage-100").getAttribute("aria-pressed"), "true");
   await page.getByTestId("coverage-custom").click();
   await page.getByLabel("Custom %").fill("70");
-  await page.getByText("Solar PV 70% + LPG").first().waitFor();
-  assert.match(await page.innerText("#root"), /Solar PV \+ Battery \(full coverage\)/);
+  await page.getByText("Solar PV 70% + induction + LPG").first().waitFor();
+  assert.match(await page.innerText("#root"), /Solar PV 70% \+ built-in e-cookers \+ LPG/);
+  assert.match(await page.innerText("#root"), /Solar PV \+ Battery \+ induction \(full coverage\)/);
   assert.doesNotMatch(await page.innerText("#root"), BAD_TEXT);
   assert.deepEqual(errors, []);
 });
@@ -441,6 +461,165 @@ test("quick assessment: main questions only, typical values listed, switch to ad
   await page.getByTestId("switch-mode").click(); // back to quick on the same page
   assert.match(await root(), /Step 1 of 6/);
   assert.deepEqual(errors, []);
+});
+
+test("menu: dishes by kind of meal, and the school's own dish", async browser => {
+  const { page, errors, context } = await open(browser);
+  await page.getByRole("button", { name: /Advanced assessment/ }).click();
+  await page.locator("select").nth(0).selectOption("kenya");
+  await page.locator("select").nth(1).selectOption("Nairobi");
+  await next(page);
+  await page.getByPlaceholder(/400/).fill("400");
+  await next(page);
+  await next(page);
+  const main = page.getByTestId("dishes-main"), light = page.getByTestId("dishes-light");
+  assert.equal(await main.getByText(/^Tea/).count(), 0);
+  assert.equal(await main.getByText(/^Porridge/).count(), 0);
+  assert.equal(await light.getByText(/^Ugali/).count(), 0);
+  assert.equal(await light.getByText(/^Porridge/).count(), 1);
+  // own dish from a factor
+  await chooseDishes(page, ["Ugali"], []);
+  await page.getByTestId("add-dish-main").click();
+  await page.getByTestId("custom-name-custom_1").fill("Githeri");
+  await page.getByTestId("custom-factor-custom_1").fill("1.2");
+  assert.match(await page.getByTestId("custom-result-custom_1").innerText(), /Energy factor 1.2, about 0.6 MJ/);
+  assert.match(await page.getByTestId("freq-main-custom_1").innerText(), /Githeri\s*.*7 × per week/s);
+  assert.match(await page.getByTestId("custom-custom_1").innerText(), /Beans [^,]*1.13/);
+  // own light dish from fuel: 2 kg of gas each time
+  await page.getByTestId("add-dish-light").click();
+  await page.getByTestId("custom-name-custom_2").fill("Mandazi");
+  await page.getByTestId("custom-custom_2").locator("select").first().selectOption("fuel");
+  await page.getByTestId("custom-amount-custom_2").fill("2");
+  await page.getByTestId("custom-custom_2").locator("select").nth(1).selectOption("lpg");
+  assert.match(await page.getByTestId("custom-result-custom_2").innerText(), /Energy factor \d/);
+  // a dish without a name stops Continue
+  await page.getByTestId("custom-name-custom_2").fill("");
+  await next(page);
+  assert.match(await page.getByTestId("dish-warning").innerText(), /Own dish: give the dish a name/);
+  await page.getByTestId("remove-custom_2").click();
+  await next(page);
+  assert.equal(await page.getByTestId("dish-warning").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("SAM card: finds the local SAM program, runs it and shows the options", async browser => {
+  const { page, errors, context } = await open(browser);
+  let sent = null;
+  // SAM_LIVE=1 uses a real sam/server.py on this computer; otherwise the program is mocked
+  if (!process.env.SAM_LIVE) {
+    await page.route(/127\.0\.0\.1:8765\/health/, r => r.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({ ok: true }) }));
+    await page.route(/127\.0\.0\.1:8765\/simulate/, r => {
+      sent = JSON.parse(r.request().postData());
+      const opt = (target, panels, batteries) => ({ target, panels, batteries, inverters: 34, new_pv_kw: panels / 4, new_battery_kwh: batteries * 15.36,
+        coverage: target, capex: 1000000 * target, cost_monthly: new Array(12).fill(1000), total_cost: 2000000 * target, grid_kwh_monthly: new Array(12).fill(10) });
+      r.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({
+        weather: "PVGIS typical year", simulations: 120, seconds: 14.2, cheapest_target: 95,
+        components: { panel_w: 250, battery_kwh: 15.36, inverter_kw: 4, years: 30 },
+        current: { grid_kwh: 143963, cost_monthly: new Array(12).fill(335914), coverage: 0 },
+        options: [opt(100, 776, 27), opt(95, 651, 23), { target: 70, unreachable: true }] }) });
+    });
+  }
+  await fillForm(page, { fuelCost: 150000 });
+  await page.getByText("Recommendation", { exact: true }).waitFor();
+  const status = page.getByTestId("sam-status");
+  await page.waitForFunction(() => !/Looking for/.test(document.querySelector('[data-testid="sam-status"]').innerText));
+  assert.match(await status.innerText(), /is running on this computer/);
+  await page.getByTestId("sam-run").click();
+  await page.getByTestId("sam-result").waitFor({ timeout: 600000 });
+  assert.match(await page.getByTestId("sam-today").innerText(), /kWh a year from the grid, on average KES [\d,]+ a month\. Solar covers [\d.]+% of the cooking electricity/);
+  assert.match(await page.getByTestId("sam-option-100").innerText(), /100%.*\d+ \(.*kW\).*\d+ \(.*kWh\)/s);
+  assert.match(await page.getByTestId("sam-notes").innerText(), /250 W panel, 15.36 kWh LFP battery, 4 kW hybrid inverter/);
+  if (sent) {
+    assert.equal(sent.load_kw.length, 8760);
+    assert.equal(sent.currency, "KES");
+    assert.equal(sent.location.source, "region"); // no coordinates: the middle of Nairobi county
+    assert.ok(Math.abs(sent.location.lat + 1.3) < 0.2 && Math.abs(sent.location.lon - 36.85) < 0.3);
+    assert.equal(sent.grid.kind, "grid");
+    assert.equal(sent.components.panel_price, 15150);
+    assert.equal(sent.appliance, "induction");
+    assert.match(await page.getByTestId("sam-option-70").innerText(), /Not reached/);
+    // the same with built-in e-cookers: their load, and every element on as the peak
+    const inductionKWh = sent.load_kw.reduce((a, b) => a + b, 0);
+    await page.getByTestId("sam-appliance-ecooker").click();
+    assert.equal(await page.getByTestId("sam-result").count(), 0);
+    await page.getByTestId("sam-run").click();
+    await page.getByTestId("sam-result").waitFor();
+    assert.equal(sent.appliance, "ecooker");
+    assert.ok(Math.abs(sent.load_kw.reduce((a, b) => a + b, 0) - inductionKWh * 0.85 / 0.92) < 5);
+    assert.ok(sent.peak_kw >= 9 && sent.peak_kw % 9 === 0);
+  }
+  assert.doesNotMatch(await page.getByTestId("sam").innerText(), BAD_TEXT);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("other electricity use: file or estimate, sent to SAM with the 99/100% checks", async browser => {
+  const { page, errors } = await open(browser);
+  let sent = null;
+  await page.route(/127\.0\.0\.1:8765\/health/, r => r.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({ ok: true }) }));
+  await page.route(/127\.0\.0\.1:8765\/simulate/, r => {
+    sent = JSON.parse(r.request().postData());
+    const opt = (target, panels, batteries, capex) => ({ target, panels, batteries, inverters: 3, new_pv_kw: panels / 4, new_battery_kwh: batteries * 15.36,
+      coverage: target, capex, cost_monthly: new Array(12).fill(100), total_cost: capex * 2, grid_kwh_monthly: new Array(12).fill(1) });
+    r.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({
+      weather: "PVGIS typical year", simulations: 80, seconds: 9, cheapest_target: 99, load_kwh: 30000, cooking_kwh: 20000, other_kwh: 10000,
+      components: { panel_w: 250, battery_kwh: 15.36, inverter_kw: 4, years: 30 },
+      current: { grid_kwh: 30000, cost_monthly: new Array(12).fill(70000), coverage: 0 },
+      oversize_100: { jump_pct: 60, flag: true, limit_pct: 25 },
+      real_years: { years: [2005, 2023], worst_year: 2011, worst_coverage: 97.4, sized_for_worst: opt(100, 300, 9, 9000000), extra_capex_pct: 80 },
+      options: [opt(100, 200, 6, 5000000), opt(99, 150, 4, 3125000)] }) });
+  });
+  const day = Array.from({ length: 24 }, (_, h) => (h >= 7 && h < 17 ? 4 : 0.5)).join("\n");
+  await fillForm(page, {
+    fuelCost: 150000,
+    afterElectricity: async p => {
+      await p.getByTestId("other-use-file").click();
+      await p.getByTestId("other-use-upload").setInputFiles({ name: "school-day.csv", mimeType: "text/csv", buffer: Buffer.from("kW\n" + day) });
+      await p.getByTestId("other-use-file-ok").waitFor();
+      assert.match(await p.getByTestId("other-use-file-ok").innerText(), /Read school-day\.csv: 24 values, [\d,]+ kWh a year, at most 4 kW/);
+      // a wrong file is explained
+      await p.getByTestId("other-use-upload").setInputFiles({ name: "bad.csv", mimeType: "text/csv", buffer: Buffer.from("1\n2\n3") });
+      assert.match(await p.getByTestId("other-use-error").innerText(), /has 3 values\. It needs 8,760/);
+      // an estimate from a list of appliances instead
+      await p.getByTestId("other-use-estimate").click();
+      await p.getByTestId("other-grid-kwh").fill("800");
+      assert.match(await p.getByTestId("other-use-result").innerText(), /About [\d,]+ kWh a year/);
+      await p.getByTestId("appliance-add").click();
+      await p.getByTestId("appliance-count-a1").fill("40");
+      await p.getByTestId("appliance-watts-a1").fill("25");
+      await p.getByTestId("appliance-hours-a1").fill("4");
+      await p.getByTestId("appliance-a1").locator("select").selectOption("evening");
+      assert.match(await p.getByTestId("other-use-result").innerText(), /at most 1 kW in one hour/);
+    }
+  });
+  await page.getByText("Recommendation", { exact: true }).waitFor();
+  assert.match(await page.getByTestId("kitchen-other").innerText(), /from the appliance list: [\d,]+ kWh a year, at most 1 kW/);
+  await page.waitForFunction(() => /is running/.test(document.querySelector('[data-testid="sam-status"]').innerText));
+  await page.getByTestId("sam-run").click();
+  await page.getByTestId("sam-result").waitFor();
+  assert.equal(sent.other_load_kw.length, 8760);
+  assert.equal(Math.max(...sent.other_load_kw), 1);
+  assert.match(await page.getByTestId("sam-other").innerText(), /20,000 kWh of cooking and 10,000 kWh of the school's other electricity/);
+  assert.match(await page.getByTestId("sam-oversize").innerText(), /100% costs 60% more upfront than 99%/);
+  assert.match(await page.getByTestId("sam-years").innerText(), /worst year is 2011, when the 100% system covers 97\.4%\. Reaching 100% even in 2011 takes 300 panels and 9 batteries/);
+  assert.doesNotMatch(await page.getByTestId("sam").innerText(), BAD_TEXT);
+  assert.deepEqual(errors, []);
+});
+
+test("SAM card: says how to start the program when it is not running", async browser => {
+  const { page, errors, context } = await open(browser);
+  await page.route(/127\.0\.0\.1:8765/, r => r.abort());
+  await fillForm(page, { fuelCost: 150000 });
+  await page.getByText("Recommendation", { exact: true }).waitFor();
+  await page.waitForFunction(() => /not running/.test(document.querySelector('[data-testid="sam-status"]').innerText));
+  assert.match(await page.getByTestId("sam-status").innerText(), /start-sam-server\.bat/);
+  assert.equal(await page.getByTestId("sam-run").isDisabled(), true);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("sam-download").click()]);
+  const json = JSON.parse(require("fs").readFileSync(await download.path(), "utf8"));
+  assert.equal(json.load_kw.length, 8760);
+  assert.deepEqual(errors, []);
+  await context.close();
 });
 
 test("a page without React shows a message instead of 'Loading…' forever", async browser => {

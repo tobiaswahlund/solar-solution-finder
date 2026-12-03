@@ -3,21 +3,25 @@
 // Solar irradiation per county/region: src/data/irradiance.js
 // ============================================================
 
-// Energy intensity multiplier per food, relative to the 3.0 MJ baseline.
-// ⚠️ Placeholders awaiting ISC validation (docs/assumptions.md §2).
+// Energy per serving of each dish, relative to the others (rice = 0.85 keeps the old scale).
+// From a whole-school cooking test in one Kenyan school kitchen: firewood per dish cooked for
+// about 427 people (MECS/ECOCA 2025, p.10): beans 12.8 kg, ugali 12.3, ndengu 13.0,
+// porridge 10.9, rice 9.6, vegetables + beef 9.3, cabbage/sukuma 4.6, mid-morning (tea) 9.4.
+// Factor = kg ÷ 9.626 × 0.85. Bread, eggs, cassava and potatoes: no source, older estimates.
+// groups: the kinds of meal a dish is served at (main = lunch and supper, light = breakfast and teas).
 const FOOD_ENERGY = {
-  ugali: { intensity: 1.3, category: "high" },
-  beans: { intensity: 1.3, category: "high" },
-  makande: { intensity: 1.25, category: "high" },
-  rice: { intensity: 0.85, category: "medium" },
-  greens: { intensity: 0.5, category: "low" },
-  stew: { intensity: 0.9, category: "medium" },
-  porridge: { intensity: 0.4, category: "low" },
-  tea: { intensity: 0.25, category: "low" },
-  bread: { intensity: 0.7, category: "medium" },
-  eggs: { intensity: 0.3, category: "low" },
-  cassava: { intensity: 0.5, category: "medium" },
-  potatoes: { intensity: 0.5, category: "medium" }
+  ugali: { intensity: 1.09, category: "high", groups: ["main"] },
+  beans: { intensity: 1.13, category: "high", groups: ["main"] },
+  makande: { intensity: 1.15, category: "high", groups: ["main"] }, //  maize + beans: like ndengu (13.0 kg)
+  rice: { intensity: 0.85, category: "medium", groups: ["main"] },
+  greens: { intensity: 0.41, category: "low", groups: ["main"] },
+  stew: { intensity: 0.82, category: "medium", groups: ["main"] },
+  porridge: { intensity: 0.96, category: "medium", groups: ["light"] },
+  tea: { intensity: 0.83, category: "medium", groups: ["light"] }, //  the "mid breakfast" meal in the test
+  bread: { intensity: 0.7, category: "medium", groups: ["light"] },
+  eggs: { intensity: 0.3, category: "low", groups: ["light"] },
+  cassava: { intensity: 0.5, category: "medium", groups: ["main", "light"] },
+  potatoes: { intensity: 0.5, category: "medium", groups: ["main"] }
 };
 
 // ---- Currencies ----

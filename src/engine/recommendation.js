@@ -10,8 +10,8 @@ function formatAmount(amount, curr) {
 
 // Display name of a solution: the PV option's name depends on its coverage
 function solutionName(s, lang) {
-  if (s.id !== "pv") return t("solName_" + s.id, lang);
-  return s.variant === "pv_battery" ? t("solName_pv_battery", lang) : t("solName_pv_lpg", lang, s.coverage);
+  if (s.id !== "pv" && s.id !== "pv_ecooker") return t("solName_" + s.id, lang);
+  return t("solName_" + s.variant, lang, s.coverage);
 }
 
 function solutionDesc(s, lang) {
@@ -62,7 +62,7 @@ function generateRecommendation(results, lang) {
     if (d.spaceShortfall > 0) parts.push(" ", t("recSpaceShortfall", lang, d.spaceShortfall));
     if (hasUnmetElecNeeds) parts.push(" ", t("recSchefflerElec", lang));
   } else {
-    const full = best.variant === "pv_battery";
+    const full = best.coverage >= 100;
     parts.push(t(full ? "recPvBatteryLife" : "recPvLife", lang), " ");
     parts.push(t(full ? "recPvBatterySize" : "recPvLpgSize", lang, d.pvSizeKW, d.batteryKWh, best.coverage));
     if (hasUnmetElecNeeds) parts.push(" ", t("recPvElec", lang));

@@ -9,7 +9,7 @@ const SCHOOL = {
   country: "kenya", region: "Nairobi", studentCount: 400, staffCount: "", schoolType: "boarding",
   meals: ["breakfast", "lunch", "dinner"], daysPerWeek: 7, schoolWeeks: 38,
   mainFoods: ["ugali", "beans", "rice"], availableSpace: 200, shading: "yes", gridConnected: "yes", solarInstalled: "no",
-  fuelTypes: ["lpg"], fuelType: "lpg", lpgCylinders: "", firewoodKg: 600, charcoalKg: 300, // no cylinders: 3.0 MJ baseline, CO2 from the typical gas price
+  fuelTypes: ["lpg"], fuelType: "lpg", lpgCylinders: "", firewoodKg: 600, charcoalKg: 300, // no cylinders: 1.0 MJ baseline, CO2 from the typical gas price
   monthlyFuelCost: 48000, potMaterial: "aluminum"
 };
 const run = over => E.calculateResults({ ...SCHOOL, ...over });
@@ -27,7 +27,7 @@ test("reference school: demand and baseline", () => {
   assert.equal(r.totalDiners, 420); // 400 students + 5% staff
   assert.equal(r.annualMeals, 420 * 3 * 7 * 38);
   assert.equal(r.annualFuelCost, 425600); // 48,000 × 38 weeks × 7 / 30
-  assert.equal(r.dailyEnergyTotal, 1518); // main dishes split 5/5/4 of 14, light meals: the usual porridge and tea
+  assert.equal(r.dailyEnergyTotal, 625); // 1,875 MJ with the old 3.0 MJ: a third of it // main dishes split 5/5/4 of 14, light meals: the usual porridge and tea, same scale as main meals
   // no cylinders entered: KES 48,000 ÷ KES 263 a kg
   assert.equal(r.annualCO2Baseline, Math.round(48000 / 263 * 2.98 * 38 * 7 / 30));
   assert.deepEqual(local(r.co2Missing), []);
@@ -38,7 +38,7 @@ test("reference school: demand and baseline", () => {
 
 test("reference school: solution sizing and cost", () => {
   const r = run();
-  assert.deepEqual(local(r.solutions.map(s => s.id)), ["scheffler_lpg", "pv"]);
+  assert.deepEqual(local(r.solutions.map(s => s.id)).sort(), ["pv", "pv_ecooker", "scheffler_lpg"]);
   const sch = byId(r, "scheffler_lpg");
   assert.equal(sch.capex, 7130000);
   assert.equal(sch.details.dishes, 9);
@@ -107,7 +107,7 @@ test("PV defaults to 90% coverage with LPG for the rest", () => {
   assert.equal(pv.coverage, 90);
   assert.equal(pv.variant, "pv_lpg");
   assert.equal(pv.solarFraction, 90);
-  assert.equal(E.solutionName(pv, "en"), "Solar PV 90% + LPG");
+  assert.equal(E.solutionName(pv, "en"), "Solar PV 90% + induction + LPG");
 });
 
 test("full coverage: no gas, array sized for the least sunny month", () => {
@@ -116,7 +116,8 @@ test("full coverage: no gas, array sized for the least sunny month", () => {
   assert.equal(pv.variant, "pv_battery");
   assert.equal(pv.solarFraction, 100);
   assert.equal(pv.details.annualBackupFuel, 0);
-  const kwh = E.calculateDemand(E.normalizeInputsForTest(SCHOOL)).dailyEnergyKWh; // reference school's daily energy
+  // electricity = the reference school's daily heat ÷ 85% induction efficiency
+  const kwh = E.calculateDemand(E.normalizeInputsForTest(SCHOOL)).dailyEnergyKWh / 0.85;
   assert.equal(pv.details.pvSizeKW, Math.ceil(kwh / (4 * 0.8)));
   assert.equal(pv.details.batteryKWh, Math.ceil(kwh * 0.6));
 });
@@ -124,7 +125,7 @@ test("full coverage: no gas, array sized for the least sunny month", () => {
 test("partial coverage: array sized on the annual average, backup fuel = the rest", () => {
   const r = run({ pvCoverage: 85, irradiance: flat(5) });
   const pv = byId(r, "pv");
-  const kwh = E.calculateDemand(E.normalizeInputsForTest(SCHOOL)).dailyEnergyKWh;
+  const kwh = E.calculateDemand(E.normalizeInputsForTest(SCHOOL)).dailyEnergyKWh / 0.85;
   assert.equal(pv.details.pvSizeKW, Math.ceil(kwh * 0.85 / (5 * 0.8)));
   assert.equal(pv.details.batteryKWh, Math.ceil(kwh * 0.85 * 0.6));
   assert.equal(pv.details.annualBackupFuel, Math.round(r.annualFuelCost * 0.15));
@@ -257,10 +258,10 @@ test("dish counts must add up to the meals of each kind", () => {
 test("light-meal dishes only affect the light meals", () => {
   const tea = run({ lightFoods: ["tea"] });
   const porridge = run({ lightFoods: ["porridge"] });
-  // breakfast is 10% of the baseline: tea 0.25 vs porridge 0.4 changes 420 × 3.0 × 0.1 × 0.15 = 18.9 MJ
-  assert.ok(Math.abs(porridge.dailyEnergyTotal - tea.dailyEnergyTotal - 18.9) < 1);
+  // breakfast is 50% of the baseline like a main meal: tea 0.83 vs porridge 0.96 changes 420 × 1.0 × 0.5 × 0.13 = 27.3 MJ
+  assert.ok(Math.abs(porridge.dailyEnergyTotal - tea.dailyEnergyTotal - 27.3) < 1);
   // and the main meals keep their own factor
-  assert.ok(tea.dailyEnergyTotal > 420 * 3.0 * 1.0 * 1.15);
+  assert.ok(tea.dailyEnergyTotal > 420 * 1.0 * 1.0 * 1.15);
 });
 
 test("electricity answers: unreliable grid, price default and override", () => {
@@ -312,10 +313,11 @@ test("Scheffler is conditional when the unshaded space is too small", () => {
 });
 
 test("PV area need is compared with unshaded ground plus free roof", () => {
-  const pv = byId(run({ availableSpace: 200 }), "pv");
+  const pv = byId(run({ availableSpace: 20 }), "pv");
   assert.equal(pv.details.spaceRequired, pv.details.pvSizeKW * 6);
-  assert.equal(pv.details.spaceShortfall, pv.details.spaceRequired - 200);
-  const roof = byId(run({ availableSpace: 200, solarInstalled: "yes", solarKW: 5, solarRoofFree: 5000 }), "pv");
+  assert.ok(pv.details.spaceRequired > 20);
+  assert.equal(pv.details.spaceShortfall, pv.details.spaceRequired - 20);
+  const roof = byId(run({ availableSpace: 20, solarInstalled: "yes", solarKW: 5, solarRoofFree: 5000 }), "pv");
   assert.equal(roof.details.spaceShortfall, 0);
   assert.equal(pv.conditional, false);
 });
@@ -455,14 +457,24 @@ test("spend per fuel decides how electric spend is split; the rest of the total 
 });
 
 test("battery and solar details are kept, capacities required only when answered yes", () => {
-  const r = run({ solarInstalled: "yes", solarKW: 12, solarPanels: 30, batteryInstalled: "yes", batteryKWh: 20,
-    batteryType: "lifepo4", batteryNotes: "3 years old" });
+  const r = run({ solarInstalled: "yes", solarKW: 12, solarInverterKW: 10, solarMounting: "roof", solarTilt: 10, solarFacing: "north",
+    solarModuleType: "mono", solarYear: 2021, gridFixedCharge: 1500, gridExport: "net", batteryInstalled: "yes", batteryKWh: 20,
+    batteryType: "lifepo4", batteryVoltage: "48", batteryPowerKW: 5, batteryMinSoc: 20, batteryCoupling: "dc", batteryYear: 2022 });
   const e = r.electricity;
   assert.equal(e.solarKW, 12);
-  assert.equal(e.solarPanels, 30);
+  assert.deepEqual([e.solarInverterKW, e.solarMounting, e.solarTilt, e.solarFacing, e.solarModuleType, e.solarYear], [10, "roof", 10, "north", "mono", 2021]);
+  assert.deepEqual([e.gridFixedCharge, e.gridExport], [1500, "net"]);
+  const off = run({ gridConnected: "no", gridFixedCharge: 1500, gridExport: "net", solarInstalled: "no", solarTilt: 10 }).electricity;
+  assert.deepEqual([off.gridFixedCharge, off.gridExport, off.solarTilt], [null, null, null]);
   assert.equal(e.batteryKWh, 20);
   assert.equal(e.batteryType, "lifepo4");
-  assert.equal(e.batteryNotes, "3 years old");
+  assert.equal(e.batteryVoltage, "48");
+  assert.equal(e.batteryPowerKW, 5);
+  assert.equal(e.batteryMinSoc, 20);
+  assert.equal(e.batteryCoupling, "dc");
+  assert.equal(e.batteryYear, 2022);
+  const odd = run({ batteryInstalled: "yes", batteryVoltage: "7", batteryMinSoc: 150, batteryCoupling: "x", batteryYear: 1800 }).electricity;
+  assert.deepEqual([odd.batteryVoltage, odd.batteryMinSoc, odd.batteryCoupling, odd.batteryYear], [null, null, null, null]);
   assert.equal(run({ batteryInstalled: "no", batteryKWh: 20 }).electricity.batteryKWh, 0);
   assert.equal(run({ batteryInstalled: "yes", batteryType: "?" }).electricity.batteryType, null);
 });
@@ -515,8 +527,9 @@ test("vendors are only listed for solutions they sell", () => {
 });
 
 test("best option name is a bold segment", () => {
-  const segs = E.generateRecommendation(run({ monthlyFuelCost: 400000 }), "en");
-  assert.ok(segs.some(s => s.strong === "Scheffler + LPG Hybrid"));
+  const r = run({ monthlyFuelCost: 400000 });
+  const segs = E.generateRecommendation(r, "en");
+  assert.ok(segs.some(s => s.strong === E.solutionName(r.solutions[0], "en")));
 });
 
 test("every English text key has a Swahili translation", () => {
@@ -622,12 +635,14 @@ test("pots: 0.5 litres a person, the shortfall in 100-litre pots, a pot on every
 test("hobs: the most demanding meal cooked within its window on 8 kW hobs at 85%", () => {
   const r = run();
   const k = r.kitchen;
-  const lunch = k.meals.lunch; // ugali is the most energy-hungry main dish (1.3)
-  assert.ok(Math.abs(lunch.kwh - 420 * 3.0 * 0.5 * 1.3 / 3.6 / 0.85) < 1e-6);
+  const lunch = k.meals.lunch; // beans is the most energy-hungry main dish on the menu (1.13)
+  assert.ok(Math.abs(lunch.kwh - 420 * 1.0 * 0.5 * 1.13 / 3.6 / 0.85) < 1e-6);
+  // porridge breakfast (0.96) in a 1.5-hour window needs more hobs than lunch in 2.5 hours
+  assert.ok(k.meals.breakfast.hobs > lunch.hobs);
   assert.equal(lunch.hobs, Math.ceil(lunch.kwh / (8 * 2.5)));
   assert.equal(k.hobs, Math.max(...Object.values(k.meals).map(m => m.hobs)));
   // a longer cooking window needs fewer hobs
-  const slow = run({ mealTimes: { lunch: { start: 7, end: 12.5 }, dinner: { start: 12.5, end: 18 }, breakfast: { start: 5, end: 6.5 } } });
+  const slow = run({ mealTimes: { lunch: { start: 7, end: 12.5 }, dinner: { start: 12.5, end: 18 }, breakfast: { start: 3.5, end: 6.5 } } });
   assert.ok(slow.kitchen.hobs < k.hobs);
 });
 
@@ -675,7 +690,7 @@ test("heat per person comes from the school's own fuel when every fuel has an am
   const load = E.hourlyLoad(r.inputs, r.kitchen);
   // (the hourly year always follows the national calendar: 235 days in Kenya)
   assert.ok(Math.abs(load.annualKWh - 420 * perDay * 235 / 3.6 / 0.85) / load.annualKWh < 0.03);
-  // wood: kg × 15.6 MJ × 15%; any fuel without an amount falls back to 3.0 MJ
+  // wood: kg × 15.6 MJ × 15%; any fuel without an amount falls back to 1.0 MJ
   const wood = run({ fuelTypes: ["firewood"], firewoodKg: 3000 });
   assert.ok(Math.abs(wood.energyPerDinerMJ - 3000 * 15.6 * 0.15 / (420 * 7 * 38 / months)) < 0.01);
   assert.equal(run({ fuelTypes: ["lpg", "firewood"], lpgCylinders: 19, firewoodKg: "" }).energySource, "default");
@@ -706,4 +721,122 @@ test("the school's own answers are never replaced", () => {
     gridPrice: 30, batteryInstalled: "no", generatorInstalled: "no", pots: [{ litres: 100, material: "cast_iron", count: 5 }] });
   assert.deepEqual(local(r.assumed), []);
   assert.equal(r.energySource, "fuel");
+});
+
+test("dishes belong to main or light meals, and a school can add its own", () => {
+  // tea is not a main dish and ugali is not a light dish: they are dropped from the wrong list
+  const wrong = E.normalizeInputs({ ...SCHOOL, mainFoods: ["ugali", "tea"], lightFoods: ["ugali", "porridge"] });
+  assert.deepEqual(local(wrong.mainFoods), ["ugali"]);
+  assert.deepEqual(local(wrong.lightFoods), ["porridge"]);
+  // own dish with a factor
+  const own = run({ mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "Githeri", group: "main", mode: "factor", factor: 1.2 }] });
+  assert.equal(own.inputs.customDishes[0].factor, 1.2);
+  assert.equal(own.inputs.customDishes[0].ok, true);
+  // own dish from fuel, compared with rice in the cooking test (9.626 kg firewood for 427 people = 0.85):
+  // 12 kg firewood each time for 420 people
+  const ref = (kg, people) => Math.round(kg / people / (9.626 / 427) * 0.85 * 100) / 100;
+  const wood = run({ mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "Githeri", group: "main", mode: "fuel", fuel: "firewood", amount: 12, per: "time" }] });
+  assert.equal(wood.inputs.customDishes[0].factor, ref(12, 420));
+  // gas counts as firewood with the same useful heat: 1 kg gas = 47.3 × 0.5 / (15.6 × 0.15) kg wood
+  const gas = run({ mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "G", group: "main", mode: "fuel", fuel: "lpg", amount: 1.2, per: "time" }] });
+  assert.equal(gas.inputs.customDishes[0].factor, ref(1.2 * 47.3 * 0.5 / (15.6 * 0.15), 420));
+  // a weekly amount is shared over the times a week the dish is served (14 here: the only main dish)
+  const week = run({ mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "G", group: "main", mode: "fuel", fuel: "firewood", amount: 14 * 10, per: "week" }] });
+  assert.equal(week.inputs.customDishes[0].factor, ref(10, 420));
+  // the own dish's factor sets the main meals' energy
+  const lo = run({ mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "G", group: "main", mode: "factor", factor: 0.5 }] });
+  const hi = run({ mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "G", group: "main", mode: "factor", factor: 1.5 }] });
+  assert.ok(hi.dailyEnergyTotal > lo.dailyEnergyTotal);
+  // an own dish made for light meals cannot sit on the main list
+  assert.deepEqual(local(E.normalizeInputs({ ...SCHOOL, mainFoods: ["custom_1"], customDishes: [{ id: "custom_1", name: "G", group: "light" }] }).mainFoods), []);
+});
+
+// ---------- Built-in e-cookers ----------
+
+test("e-cookers: a third option at each coverage, sized on their own efficiency", () => {
+  const r = run({ pvCoverages: [90, 100], irradiance: flat(5) });
+  const ec = r.solutions.filter(s => s.id === "pv_ecooker");
+  assert.deepEqual(local(ec.map(s => s.coverage).sort()), [100, 90]);
+  const e90 = ec.find(s => s.coverage === 90), i90 = r.solutions.find(s => s.key === "pv_90");
+  assert.equal(e90.key, "pvec_90");
+  assert.equal(e90.variant, "ecooker_lpg");
+  assert.equal(ec.find(s => s.coverage === 100).variant, "ecooker_battery");
+  assert.equal(e90.requiresInduction, false);
+  assert.equal(e90.needNewCookware, false);
+  assert.equal(E.solutionName(e90, "en"), "Solar PV 90% + built-in e-cookers + LPG");
+  // 92% instead of 85%: less electricity, so the array is never bigger than induction's
+  const heat = E.calculateDemand(E.normalizeInputsForTest(SCHOOL)).dailyEnergyKWh;
+  assert.equal(e90.details.pvSizeKW, Math.ceil(heat / 0.92 * 0.9 / (5 * 0.8)));
+  assert.ok(e90.details.pvSizeKW <= i90.details.pvSizeKW);
+  // both electric options get the opportunity cost against Scheffler
+  assert.ok(e90.opportunityCost && i90.opportunityCost);
+});
+
+test("e-cookers: pots for 0.8 L a person, invoice prices with 16% VAT", () => {
+  const r = run();
+  const k = r.ecooker;
+  assert.equal(k.diners, 420);
+  assert.equal(k.litresNeeded, 336); // 420 × 0.8 L
+  // 336 L: one 200 L pot, and the 136 L left needs another 200 L pot (more than 100 L)
+  assert.equal(k.litres >= 336, true);
+  assert.equal(k.forVolume, 2);
+  assert.ok(k.powerKW >= k.meals[k.demandingMeal].kw - 1e-9); // the biggest meal fits its window
+  const pv = r.solutions.find(s => s.id === "pv_ecooker");
+  const kes = E.convertAmount(k.priceUSD * 1.16, "USD", "KES");
+  assert.equal(pv.details.ecookerCapex, Math.round(kes));
+  // a small school: one 100 L pot is enough
+  const small = run({ studentCount: 100 }).ecooker;
+  assert.equal(small.litresNeeded, 84);
+  assert.equal(small.forVolume, 1);
+  assert.ok(small.sizes.some(s => s.litres === 100 && s.count === 1));
+});
+
+test("e-cookers: hourly load uses their efficiency and average draw", () => {
+  const r = run();
+  const ind = E.hourlyLoad(r.inputs, r.kitchen), ec = E.hourlyLoad(r.inputs, r.ecooker);
+  assert.ok(Math.abs(ec.annualKWh - ind.annualKWh * 0.85 / 0.92) < 1);
+  assert.ok(ec.peakKW <= r.ecooker.powerKW + 1e-9);
+  assert.ok(Math.abs(r.hourlyEcooker.annualKWh - ec.annualKWh) < 1);
+});
+
+// ---------- The school's other electricity use ----------
+
+test("other use: a file of 8,760 or 24 values, headings and columns", () => {
+  const year = "kW\n" + new Array(8760).fill("1.5").join("\n");
+  assert.equal(E.parseLoadFile(year).values.length, 8760);
+  const day = Array.from({ length: 24 }, (_, h) => `${h}:00;${h >= 7 && h < 17 ? "3,5" : "0,5"}`).join("\n");
+  const d = E.parseLoadFile(day).values;
+  assert.equal(d.length, 24);
+  assert.equal(d[8], 3.5);
+  assert.equal(E.parseLoadFile("1\n2\n3").error, "count");
+  assert.equal(E.parseLoadFile("1\nx\n3").error, "notNumber");
+  const r = run({ otherUseMode: "file", otherUseFile: { name: "day.csv", values: d } });
+  // school days get the day, other days the lowest value
+  assert.equal(r.otherUse.source, "file");
+  assert.equal(r.otherUse.peakKW, 3.5);
+  assert.ok(r.otherUse.annualKWh > 365 * 24 * 0.5);
+  assert.equal(run().otherUse, null);
+});
+
+test("other use: estimate from the grid bill and generator diesel", () => {
+  const r = run({ otherUseMode: "estimate", otherGridKWh: 1000, generatorInstalled: "yes", generatorFuelCost: 22776, generatorLitres: 100 });
+  assert.equal(r.otherUse.source, "bills");
+  // 1,000 kWh + 100 L × 3 kWh, every month
+  assert.ok(Math.abs(r.otherUse.annualKWh - 12 * 1300) < 1);
+  const inp = E.normalizeInputsForTest({ ...SCHOOL, otherUseMode: "estimate", otherGridKWh: 1000 });
+  const kw = E.otherLoad(inp).kw;
+  assert.ok(kw[2] > 0); // 20% runs at night too
+  assert.ok(kw[24 * 40 + 10] > kw[24 * 40 + 2]); // a school day in February: busier at 10 than at 2
+});
+
+test("other use: a list of appliances replaces the bills", () => {
+  const appliances = [
+    { id: "a1", name: "lights", count: 50, watts: 20, hours: 4, when: "evening" },
+    { id: "a2", name: "fridge", count: 1, watts: 150, hours: 24, when: "allday" }
+  ];
+  const r = run({ otherUseMode: "estimate", otherGridKWh: 5000, otherAppliances: appliances });
+  assert.equal(r.otherUse.source, "appliances");
+  const sessionDays = E.schoolDays("kenya").filter(Boolean).length;
+  assert.ok(Math.abs(r.otherUse.annualKWh - (sessionDays * 50 * 20 * 4 / 1000 + 365 * 24 * 0.15)) < 1);
+  assert.equal(r.otherUse.peakKW, 1.2); // 1 kW of lights in the evening + 0.15 kW fridge, to 0.1 kW
 });

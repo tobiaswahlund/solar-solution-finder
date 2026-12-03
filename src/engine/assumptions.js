@@ -1,6 +1,7 @@
 // ============================================================
 // ASSUMPTIONS — every number the calculation engine uses.
 // Numbers marked (#n) refer to docs/assumptions.md.
+// Where every number comes from (source, or the reasoning behind it): docs/sources.md.
 // Change values here only; nothing else in the code should
 // contain a hard-coded price, factor or threshold.
 // ============================================================
@@ -21,9 +22,45 @@ const ASSUMPTIONS = {
   MAX_DISH_TIMES_PER_WEEK: 21, //           "how often is each dish cooked" upper limit
   MAX_INSTALLED_SOLAR_KW: 10000,
   STAFF_DEFAULT_FRACTION: 0.05, //          (#17) staff eating = 5% of students when left blank
-  USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ: 3.0, // (#31) lunch+supper baseline, literature 2.4–3.8 MJ
+  // (#31) Heat for lunch + supper when the school's fuel amounts are missing (dish factor 1.0).
+  // Firewood measured in Kenyan school kitchens gives 0.8–2.0 MJ of heat a person-day: Nyambane 2016
+  // (65 schools) 2.0, Adkins et al. 2010 about 1.0, WRI 2018 0.8. Insulated electric cookers need
+  // less (ECOCA 2025, Ecobora: about 0.2). 1.0 MJ is the middle of the firewood measurements.
+  // Was 3.0 MJ (no named source), then 0.5. Lotta's decision 2026-12-03; docs/sources.md.
+  USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ: 1.0,
   MAIN_MEAL_SCALE: 0.5, //                  each main meal = 50% of the baseline day
-  LIGHT_MEAL_SCALE: 0.1, //                 breakfast and teas = 10% each
+  // Breakfast and teas: the dish factor decides, as for main meals. In a school kitchen a
+  // porridge breakfast took as much firewood as a lunch (11.2 kg against 10.1, MECS/ECOCA 2025).
+  LIGHT_MEAL_SCALE: 0.5,
+  // A school's own dish entered as fuel is compared with rice in the same cooking test:
+  // 9.626 kg firewood for 427 people = factor 0.85 (MECS/ECOCA 2025). Other fuels count as
+  // firewood with the same useful heat (STOVE_EFFICIENCY below).
+  DISH_REF_FIREWOOD_KG: 9.626,
+  DISH_REF_PEOPLE: 427,
+  DISH_REF_FACTOR: 0.85,
+  // Standard components for the SAM simulation (sam/ssf_sam.py has the same values). From the
+  // Yennenga study (Wahlund & Holm 2026, table 10): 250 W panel SEK 1,200, LFP battery 15.36 kWh
+  // SEK 35,000, 4 kW hybrid inverter (price: INVERTER_COST_PER_KW_KES). 1 SEK = 12.6 KES.
+  SAM_COMPONENTS_KES: {
+    panel_w: 250, panel_price: 15150,
+    battery_kwh: 15.36, battery_price: 441800, battery_c_rate: 0.5, battery_min_soc: 10,
+    inverter_kw: 4, inverter_price: 160000,
+    install_fraction: 0.25, years: 30, battery_life: 15, inverter_life: 15,
+    battery_replace: 0.60, inverter_replace: 0.80, // same as BATTERY/INVERTER_REPLACEMENT_FACTOR
+    tilt: 10, dc_ac_ratio: 1.2, losses: 14
+  },
+  SAM_SERVER_URL: "http://127.0.0.1:8765",
+  SAM_TARGETS: [100, 99, 95, 90, 80, 70],
+  // ---- The school's other electricity use (lights, computers, pumps...), for SAM ----
+  // Diesel generator: about 0.33 L per kWh at half to three-quarter load for 10-50 kW sets
+  // (manufacturers' fuel charts, e.g. 20 kW: 1.3 US gal/h at 15 kW), so 3 kWh a litre.
+  GENERATOR_KWH_PER_L: 3.0,
+  // From monthly bills: 20% runs all the time (fridges, security lights, routers), 80% in the
+  // active hours of school days: 07-17, and 18-22 too where students board. A rough school shape.
+  OTHER_USE_BASE_SHARE: 0.2,
+  OTHER_USE_DAY_HOURS: [7, 17],
+  OTHER_USE_EVENING_HOURS: [18, 22],
+  OTHER_USE_NIGHT_HOURS: [22, 30], //       22:00 to 06:00 the next morning
   BREAKFAST_FRACTION: 0.20, //              informational (Thermofield)
 
   // ---- Scheffler + LPG (Thermofield, March 2024) ----
@@ -56,8 +93,13 @@ const ASSUMPTIONS = {
   INVERTER_OVERSIZE: 1.1,
   PV_OPEX_PER_KW_KES: 5000, //              per year
   PV_LIFESPAN_YRS: 30, //                   (#8)
-  BATTERY_LIFESPAN_YRS: 10, //              (#7)
-  INVERTER_LIFESPAN_YRS: 10, //             (#21)
+  // LFP: 4,000-6,000 cycles, one a day = 11-16 years; NREL ATB 15 years. Schools in practice run
+  // equipment until it fails (Devex 2019, Uganda Auditor General 2016), so the useful life is used.
+  BATTERY_LIFESPAN_YRS: 15, //              (#7) Lotta's decision 2026-12-03 (was 10)
+  INVERTER_LIFESPAN_YRS: 15, //             (#21) warranty 5-10 years, often 10-15 in use (was 10)
+  // A replacement costs a share of today's price because prices fall, not because of inflation
+  // (all costs are in today's money). LFP pack prices fell about 80% 2013-2023 (BNEF); 60% assumes
+  // a slower fall from here. Inverters fall more slowly. See docs/sources.md.
   BATTERY_REPLACEMENT_FACTOR: 0.60, //      (#22) share of original cost
   INVERTER_REPLACEMENT_FACTOR: 0.80, //     (#23)
   PV_SYSTEM_EFFICIENCY: 0.13, //            (#5) informational
@@ -76,7 +118,8 @@ const ASSUMPTIONS = {
   INDUCTION_BURNER_COST_KES: 125000, //     (#26) per 5–10 kW commercial unit
   INDUCTION_BURNERS_PER_200_STUDENTS: 2,
   MIN_INDUCTION_BURNERS: 2,
-  INDUCTION_BURNER_LIFESPAN_YRS: 6,
+  // Commercial cooking equipment lasts 10-15 years (Kitchenall 2024); no Kenya-specific source
+  INDUCTION_BURNER_LIFESPAN_YRS: 10, //     was 6 (no source)
   INDUCTION_BURNER_REPLACEMENT_FACTOR: 0.85,
   INDUCTION_COOKWARE_SET_COST_KES: 200000, // (#27) per set
   DINERS_PER_COOKWARE_SET: 400,
@@ -89,6 +132,32 @@ const ASSUMPTIONS = {
   NEW_POT_LITRES: 100, //                   size of the pots added when there are too few
   POT_LITRES_PER_DINER: 0.5, //             pot volume per person for one meal (Magnificat School TZ, Kibasila TZ)
   RESISTIVE_EFFICIENCY: 0.60, //            informational
+
+  // ---- Built-in e-cookers: electric pots with the heating element in the pot (Ecobora, Nairobi) ----
+  // Sources and reasoning: docs/sources.md, "Built-in e-cookers".
+  // Prices: Ecobora invoice EB-123-2026 (9 April 2026), USD, unit prices without VAT; 16% VAT added as on
+  // the invoice. Freight, AWB, handling, documents and agency fees on that invoice were for export and
+  // are left out; installation is free (invoice terms). Converted with the day's USD rate.
+  ECOOKER_SIZES: [
+    { litres: 200, kw: 9, priceUSD: 3713.10 },
+    { litres: 100, kw: 9, priceUSD: 3276.40 }
+  ],
+  ECOOKER_VAT: 0.16,
+  // Electricity to heat in the food. The element sits in the insulated pot wall, so less heat escapes than
+  // from a pot on a hob. MECS (2023) lab tests: same dishes need 83% (induction) and 77% (rice cooker,
+  // built-in element) of the hotplate's electricity, so 0.85 × 83 / 77 = 0.92.
+  ECOOKER_EFFICIENCY: 0.92,
+  // Pot volume per person for one meal: Ecobora's advice for a 375-portion school (140 kg of food) was
+  // 300 L of pots (WhatsApp, 2026), 0.8 L each
+  ECOOKER_LITRES_PER_DINER: 0.8,
+  // Average draw while cooking, as a share of the rated 9 kW: the thermostat cycles the element.
+  // Ecobora: 8.8 kWh for a 2-hour batch on a 9 kW pot = 4.4 kW = 49%. Thesis (Wahlund & Holm 2026)
+  // table 15 measured the same 4.4 kW average.
+  ECOOKER_AVG_POWER_SHARE: 0.49,
+  // Warranty is 3 years (Ecobora). 10 years is the same as a battery or inverter: a steel pot with an
+  // exchangeable element; the elements and thermostats are the parts that wear.
+  ECOOKER_LIFESPAN_YRS: 10,
+  ECOOKER_REPLACEMENT_FACTOR: 1.0, //       a new pot at today's price
 
   // ---- Financial ----
   HORIZON_YRS: 30, //                       (#10)

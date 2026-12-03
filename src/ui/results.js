@@ -155,7 +155,170 @@ async function downloadText(name, text) {
     console.warn("download failed", e);
   }
 }
-// Induction kitchen (pots, 8 kW hobs) and the hourly year for SAM
+// What the local SAM program needs: the hourly cooking load, the place, today's equipment,
+// the grid (or backup gas) price and the standard components, all in the chosen currency
+// (appliance: "induction" hobs or built-in "ecooker" pots)
+function samPayload(results, appliance = "induction") {
+  const A = ASSUMPTIONS, inp = results.inputs, e = results.electricity;
+  const curr = currencyFor(inp.currency);
+  const kitchen = appliance === "ecooker" && results.ecooker ? results.ecooker : results.kitchen;
+  const load = hourlyLoad(inp, kitchen);
+  const loc = schoolLocation(inp);
+  const facing = { north: 0, east: 90, south: 180, west: 270 }[e.solarFacing];
+  const comps = { ...A.SAM_COMPONENTS_KES };
+  for (const k of ["panel_price", "battery_price", "inverter_price"]) comps[k] = Math.round(comps[k] * curr.fromKES * 100) / 100;
+  let grid;
+  if (e.gridConnected === "yes" && e.pricePerKWh > 0) {
+    grid = { kind: "grid", price_per_kwh: e.pricePerKWh, fixed_per_month: e.gridFixedCharge || 0, net_metering: e.gridExport === "net" };
+  } else {
+    // Off the grid the shortfall is cooked with gas: gas for the heat 1 kWh in the cooker gives
+    const localCode = COUNTRY_CURRENCY[inp.country];
+    const kgPerKWh = 3.6 * kitchen.efficiency / (A.LPG_MJ_PER_KG * A.STOVE_EFFICIENCY.lpg);
+    grid = { kind: "gas", price_per_kwh: Math.round(convertAmount(A.FUEL_PRICE_PER_KG[inp.country].lpg, localCode, inp.currency) * kgPerKWh * 100) / 100, fixed_per_month: 0 };
+  }
+  return {
+    version: 1,
+    school: inp.schoolName || "",
+    currency: inp.currency,
+    location: { lat: loc.lat, lon: loc.lon, tz: 3, source: loc.source },
+    monthly_ghi: inp.irradiance.monthly,
+    appliance: kitchen.appliance,
+    load_kw: load.kw.map(x => Math.round(x * 1000) / 1000),
+    // the school's other electricity use (lights, computers, pumps), when given
+    other_load_kw: (o => o ? o.kw.map(x => Math.round(x * 1000) / 1000) : null)(otherLoad(inp)),
+    // e-cooker elements switch on and off: all on at once is the inverter's peak, not the hourly average
+    peak_kw: kitchen.peakKW,
+    existing: {
+      pv_kw: e.solarInstalled === "yes" ? e.solarKW : 0,
+      inverter_kw: e.solarInverterKW || 0,
+      tilt: e.solarFacing === "flat" ? 0 : e.solarTilt,
+      azimuth: facing === undefined ? null : facing,
+      battery_kwh: e.batteryInstalled === "yes" ? e.batteryKWh : 0,
+      battery_power_kw: e.batteryPowerKW || 0,
+      min_soc: e.batteryMinSoc
+    },
+    grid,
+    components: comps,
+    targets: A.SAM_TARGETS
+  };
+}
+
+// Results of the local SAM program: today's system, and the cheapest set of standard
+// panels, batteries and inverters for each coverage target
+function SamCard({
+  results,
+  curr,
+  lang
+}) {
+  const [status, setStatus] = useState("checking"); // checking, offline, ready, running, done, error
+  const [out, setOut] = useState(null);
+  const [error, setError] = useState("");
+  const [appliance, setAppliance] = useState("induction");
+  const url = ASSUMPTIONS.SAM_SERVER_URL;
+  const check = () => {
+    setStatus("checking");
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = setTimeout(() => ctl && ctl.abort(), 2000);
+    fetch(url + "/health", { signal: ctl ? ctl.signal : undefined }).then(r => r.json()).then(j => {
+      clearTimeout(timer);
+      setStatus(j && j.ok ? "ready" : "offline");
+    }).catch(() => {
+      clearTimeout(timer);
+      setStatus("offline");
+    });
+  };
+  useEffect(check, []);
+  const run = () => {
+    setStatus("running");
+    setError("");
+    fetch(url + "/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(samPayload(results, appliance))
+    }).then(r => r.json()).then(j => {
+      if (j.error) throw new Error(j.error);
+      setOut(j);
+      setStatus("done");
+    }).catch(e => {
+      setError(String(e && e.message || e));
+      setStatus("error");
+    });
+  };
+  const download = () => downloadText("sam-input-" + results.inputs.country + "-" + appliance + ".json", JSON.stringify(samPayload(results, appliance)));
+  const pick = a => () => {
+    if (a === appliance) return;
+    setAppliance(a);
+    setOut(null);
+    if (status === "done" || status === "error") setStatus("ready");
+  };
+  const money = v => formatMoney(v, curr);
+  const n = v => Math.round(v).toLocaleString("en-US");
+  const avg = arr => arr.reduce((s, x) => s + x, 0) / arr.length;
+  const p = (text, testId, style) => h("p", {
+    "data-testid": testId,
+    style: { fontSize: 14, lineHeight: 1.6, margin: "0 0 10px 0", ...style }
+  }, text);
+  const cell = { padding: "6px 8px", borderBottom: `1px solid ${colors.border}`, textAlign: "right", whiteSpace: "nowrap" };
+  const backup = out && results.electricity.gridConnected !== "yes" ? "Gas" : "Grid";
+  return h(Card, {
+    testId: "sam"
+  }, h("div", {
+    style: { fontSize: 13, textTransform: "uppercase", letterSpacing: 1, color: colors.textSecondary, marginBottom: 12 }
+  }, t("samTitle", lang)), p(t("samIntro", lang)), p(status === "checking" ? t("samChecking", lang) : status === "offline" ? t("samOffline", lang) : status === "running" ? t("samRunning", lang) : status === "error" ? t("samError", lang, error) : t("samReady", lang), "sam-status", {
+    color: status === "error" ? colors.danger : status === "offline" ? colors.textSecondary : colors.text
+  }), results.ecooker && h("div", {
+    style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 12, fontSize: 14 }
+  }, t("samAppliance", lang), ":", ["induction", "ecooker"].map(a => h(Button, {
+    key: a,
+    onClick: pick(a),
+    variant: appliance === a ? "primary" : "secondary",
+    disabled: status === "running",
+    testId: "sam-appliance-" + a
+  }, t(a === "ecooker" ? "samApplianceEcooker" : "samApplianceInduction", lang)))), h("div", {
+    style: { display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 10 }
+  }, h(Button, {
+    onClick: run,
+    disabled: status !== "ready" && status !== "done" && status !== "error",
+    testId: "sam-run"
+  }, t("samRun", lang)), status === "offline" && h(Button, {
+    onClick: check,
+    variant: "secondary",
+    testId: "sam-retry"
+  }, t("samRetry", lang)), h(Button, {
+    onClick: download,
+    variant: "secondary",
+    testId: "sam-download"
+  }, t("samDownload", lang))), out && h("div", {
+    "data-testid": "sam-result"
+  }, p(t(results.electricity.gridConnected === "yes" ? "samToday" : "samTodayGas", lang, n(out.current.grid_kwh), money(avg(out.current.cost_monthly)), out.current.coverage), "sam-today"), h("div", {
+    style: { overflowX: "auto" }
+  }, h("table", {
+    style: { borderCollapse: "collapse", fontSize: 13, width: "100%" }
+  }, h("thead", null, h("tr", null, ["samColTarget", "samColPanels", "samColBatteries", "samColInverters", "samColUpfront", backup === "Gas" ? "samColGas" : "samColGrid", "samColTotal"].map(k => h("th", {
+    key: k,
+    style: { ...cell, fontWeight: 600, textAlign: k === "samColTarget" ? "left" : "right" }
+  }, t(k, lang, out.components.years))))), h("tbody", null, out.options.map(o => h("tr", {
+    key: o.target,
+    "data-testid": "sam-option-" + o.target,
+    style: o.target === out.cheapest_target ? { background: colors.primaryLight } : null
+  }, h("td", { style: { ...cell, textAlign: "left" } }, o.target + "%", o.target === out.cheapest_target && " ★"), o.unreachable ? h("td", {
+    colSpan: 6,
+    style: { ...cell, textAlign: "left" }
+  }, t("samUnreachable", lang)) : [h("td", { key: "p", style: cell }, n(o.panels), " (", o.new_pv_kw, " kW)"), h("td", { key: "b", style: cell }, n(o.batteries), " (", n(o.new_battery_kwh), " kWh)"), h("td", { key: "i", style: cell }, n(o.inverters)), h("td", { key: "c", style: cell }, money(o.capex)), h("td", { key: "g", style: cell }, money(avg(o.cost_monthly))), h("td", { key: "t", style: cell }, money(o.total_cost))]))))), out.other_kwh > 0 && p(t("samOther", lang, n(out.cooking_kwh), n(out.other_kwh)), "sam-other", { marginTop: 10 }), (j => j && p(t(j.flag ? "samOversize" : "samNoOversize", lang, j.jump_pct, j.limit_pct), "sam-oversize", {
+    marginTop: 10, color: j.flag ? colors.warning || colors.accent : colors.text
+  }))(out.oversize_100), (r => r && p(r.error ? t("samYearsNone", lang) : r.worst_coverage >= 100 ? t("samYearsOk", lang, r.years[0], r.years[1]) : r.sized_for_worst && !r.sized_for_worst.unreachable ? t("samYearsWorst", lang, r.years[0], r.years[1], r.worst_year, r.worst_coverage, n(r.sized_for_worst.panels), n(r.sized_for_worst.batteries), money(r.sized_for_worst.capex), r.extra_capex_pct) : t("samYearsWorstNone", lang, r.years[0], r.years[1], r.worst_year, r.worst_coverage), "sam-years"))(out.real_years), p(t("samNotes", lang, out.components.panel_w, out.components.battery_kwh, out.components.inverter_kw, out.weather, out.simulations, out.seconds, out.components.years), "sam-notes", {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 10
+  })));
+}
+
+// "2 × 200 L, 1 × 100 L"
+function ecookerSizesText(sizes) {
+  return sizes.map(e => e.count + " \xD7 " + e.litres + " L").join(", ");
+}
+
+// Induction kitchen (pots, 8 kW hobs), the built-in e-cookers, and the hourly year for SAM
 function KitchenCard({
   results,
   lang
@@ -189,7 +352,29 @@ function KitchenCard({
       color: colors.textSecondary,
       marginBottom: 12
     }
-  }, t("kitchenTitle", lang)), p(k.legacyOk ? t("kitchenPotsOk", lang, n(k.diners), n(k.litresNeeded)) : t("kitchenPots", lang, n(k.diners), n(k.litresNeeded), n(k.compatibleLitres), k.extraPotsForVolume), "kitchen-pots"), p(results.energySource === "fuel" ? t("kitchenEnergyFuel", lang, results.energyPerDinerMJ.toLocaleString("en-US")) : t("kitchenEnergyDefault", lang, results.energyPerDinerMJ.toLocaleString("en-US")), "kitchen-energy"), meal && p(t("kitchenHobs", lang, k.hobs, t(MEAL_KEYS[k.demandingMeal], lang).toLowerCase(), n(meal.kwh), formatClock(meal.start), formatClock(meal.end)), "kitchen-hobs"), k.extraPots > k.extraPotsForVolume && p(t("kitchenPotsHobs", lang, k.hobs, k.extraPots), "kitchen-pots-hobs"), p(t("kitchenYear", lang, n(y.annualKWh), y.schoolDays, country, y.peakKW.toLocaleString("en-US")), "kitchen-year"), h("div", {
+  }, t("kitchenTitle", lang)), p(k.legacyOk ? t("kitchenPotsOk", lang, n(k.diners), n(k.litresNeeded)) : t("kitchenPots", lang, n(k.diners), n(k.litresNeeded), n(k.compatibleLitres), k.extraPotsForVolume), "kitchen-pots"), p(results.energySource === "fuel" ? t("kitchenEnergyFuel", lang, results.energyPerDinerMJ.toLocaleString("en-US")) : t("kitchenEnergyDefault", lang, results.energyPerDinerMJ.toLocaleString("en-US")), "kitchen-energy"), meal && p(t("kitchenHobs", lang, k.hobs, t(MEAL_KEYS[k.demandingMeal], lang).toLowerCase(), n(meal.kwh), formatClock(meal.start), formatClock(meal.end)), "kitchen-hobs"), k.extraPots > k.extraPotsForVolume && p(t("kitchenPotsHobs", lang, k.hobs, k.extraPots), "kitchen-pots-hobs"), p(t("kitchenYear", lang, n(y.annualKWh), y.schoolDays, country, y.peakKW.toLocaleString("en-US")), "kitchen-year"), (ec => ec && ec.demandingMeal && p(t("kitchenEcooker", lang, n(ec.litres), n(ec.diners), ecookerSizesText(ec.sizes), t(MEAL_KEYS[ec.demandingMeal], lang).toLowerCase(), n(ec.meals[ec.demandingMeal].kwh), formatClock(ec.meals[ec.demandingMeal].start), formatClock(ec.meals[ec.demandingMeal].end), (Math.round(ec.powerKW * 10) / 10).toLocaleString("en-US"), n(results.hourlyEcooker.annualKWh), results.hourlyEcooker.peakKW.toLocaleString("en-US")), "kitchen-ecooker"))(results.ecooker), (o => o && p(t("kitchenOther_" + o.source, lang, n(o.annualKWh), o.peakKW.toLocaleString("en-US")), "kitchen-other"))(results.otherUse), (b => b.batteryInstalled === "yes" && b.batteryKWh > 0 && p(t("kitchenBattery", lang, [
+    b.batteryKWh.toLocaleString("en-US") + " kWh",
+    b.batteryType && t("battery_" + b.batteryType, lang),
+    b.batteryVoltage && (b.batteryVoltage === "high" ? t("batteryVoltageHigh", lang) : b.batteryVoltage + " V"),
+    b.batteryPowerKW && b.batteryPowerKW.toLocaleString("en-US") + " kW",
+    b.batteryMinSoc !== null && t("batteryMinSoc", lang).replace(/ \(%\)$/, "").toLowerCase() + " " + b.batteryMinSoc + "%",
+    b.batteryCoupling && b.batteryCoupling.toUpperCase(),
+    b.batteryYear && String(b.batteryYear)
+  ].filter(Boolean).join(", ")), "kitchen-battery"))(results.electricity), (e => e.solarInstalled === "yes" && e.solarKW > 0 && p(t("kitchenSolar", lang, [
+    e.solarKW.toLocaleString("en-US") + " kWp",
+    e.solarInverterKW && e.solarInverterKW.toLocaleString("en-US") + " kW AC",
+    e.solarModuleType && t("solarModule_" + e.solarModuleType, lang),
+    e.solarMounting && t("solarMounting_" + e.solarMounting, lang).toLowerCase(),
+    e.solarFacing && t("solarFacing_" + e.solarFacing, lang).toLowerCase(),
+    e.solarTilt !== null && e.solarTilt + "°",
+    e.solarYear && String(e.solarYear)
+  ].filter(Boolean).join(", ")), "kitchen-solar"))(results.electricity), (e => e.gridConnected === "yes" && p(t("kitchenGrid", lang, [
+    e.pricePerKWh !== null && results.inputs.currency + " " + e.pricePerKWh.toLocaleString("en-US") + "/kWh",
+    e.gridFixedCharge !== null && results.inputs.currency + " " + e.gridFixedCharge.toLocaleString("en-US") + "/" + (lang === "sw" ? "mwezi" : "month"),
+    e.gridExport && t("gridExport_" + e.gridExport, lang).toLowerCase(),
+    e.outageDays !== null && t("outageDays", lang).toLowerCase() + " " + e.outageDays,
+    e.outageHours !== null && e.outageHours + " h"
+  ].filter(Boolean).join(", ")), "kitchen-grid"))(results.electricity), h("div", {
     style: {
       display: "flex",
       flexWrap: "wrap",
@@ -317,7 +502,7 @@ function ResultsView({
   const recommendation = generateRecommendation(results, lang);
   // Vendors only for solutions still in the results
   const vendors = VENDORS.filter(v => v.solutions.some(id => results.solutions.some(s => s.id === id)));
-  const pvSolution = results.solutions.find(s => s.id === "pv");
+  const pvSolution = results.solutions.find(s => s.electric);
   return h("div", null, h("div", {
     style: {
       background: `linear-gradient(135deg, ${colors.primaryDark}, ${colors.primary})`,
@@ -801,6 +986,10 @@ function ResultsView({
   }), pvSolution && h(KitchenCard, {
     results: results,
     lang: lang
+  }), results.kitchen && h(SamCard, {
+    results: results,
+    curr: curr,
+    lang: lang
   }), results.electricity.unmetNeeds && h(Card, {
     style: {
       borderLeft: `4px solid ${colors.accent}`,
@@ -873,7 +1062,7 @@ function ResultsView({
     }
   }, solutionDesc(s, lang)), s.id === "scheffler_lpg" && s.details.spaceShortfall > 0 && h(Alert, {
     type: "warning"
-  }, t("spaceShortfallNote", lang, s.details.spaceRequired)), s.id === "pv" && s.details.spaceShortfall > 0 && h(Alert, {
+  }, t("spaceShortfallNote", lang, s.details.spaceRequired)), s.electric && s.details.spaceShortfall > 0 && h(Alert, {
     type: "info"
   }, t("pvSpaceNote", lang, s.details.spaceRequired.toLocaleString("en-US"), (s.details.spaceRequired - s.details.spaceShortfall).toLocaleString("en-US"))), h(CollapsibleSection, {
     title: lang === "sw" ? "Maelezo ya kiufundi" : "Technical details",
@@ -893,7 +1082,7 @@ function ResultsView({
     style: {
       fontSize: 13
     }
-  }, lang === "sw" ? "Nafasi inayohitajika" : "Space required", ": ", h("strong", null, s.details.spaceRequired, "m\xB2"))), s.id === "pv" && h(Fragment, null, h("div", {
+  }, lang === "sw" ? "Nafasi inayohitajika" : "Space required", ": ", h("strong", null, s.details.spaceRequired, "m\xB2"))), s.electric && h(Fragment, null, h("div", {
     style: {
       fontSize: 13
     }
@@ -909,7 +1098,7 @@ function ResultsView({
     style: {
       fontSize: 13
     }
-  }, lang === "sw" ? "Majiko ya induction" : "Induction hobs", ": ", h("strong", null, results.kitchen.hobs, " \xD7 ", results.kitchen.hobKW, " kW"))), h("div", {
+  }, s.details.ecookers ? h(Fragment, null, t("ecookerPots", lang), ": ", h("strong", null, ecookerSizesText(s.details.ecookers))) : h(Fragment, null, lang === "sw" ? "Majiko ya induction" : "Induction hobs", ": ", h("strong", null, results.kitchen.hobs, " \xD7 ", results.kitchen.hobKW, " kW")))), h("div", {
     style: {
       fontSize: 13
     }
@@ -952,7 +1141,20 @@ function ResultsView({
       color: colors.textSecondary,
       marginTop: 6
     }
-  }, lang === "sw" ? "Majiko ya induction hudumu ~miaka 6 katika matumizi makubwa ya taasisi. Gharama za kubadilisha zimejumuishwa katika TCO ya miaka 30. Scheffler HAIHITAJI sufuria mpya." : "Induction burners last ~6 years in heavy institutional use. Replacement costs are included in the 30-year TCO. Scheffler solar thermal does NOT require new cookware."))), h(CollapsibleSection, {
+  }, lang === "sw" ? "Majiko ya induction yanadhaniwa kudumu takriban miaka 10 katika matumizi makubwa ya taasisi. Gharama za kubadilisha zimejumuishwa katika TCO ya miaka 30. Scheffler HAIHITAJI sufuria mpya." : "Induction burners are assumed to last about 10 years in heavy institutional use. Replacement costs are included in the 30-year TCO. Scheffler solar thermal does NOT require new cookware."))), s.details.ecookers && h("div", {
+    "data-testid": "ecooker-info-" + s.coverage,
+    style: {
+      padding: "12px 16px",
+      borderRadius: 8,
+      marginBottom: 16,
+      background: "#FFF3E0",
+      borderLeft: `4px solid ${colors.accent}`
+    }
+  }, h("div", {
+    style: { fontSize: 13, fontWeight: 700, color: colors.accent, marginBottom: 4 }
+  }, t("ecookerTitle", lang)), h("div", {
+    style: { fontSize: 13, lineHeight: 1.5, color: colors.text }
+  }, t("ecookerDesc", lang, s.details.ecookers.reduce((n, e) => n + e.count, 0), ecookerSizesText(s.details.ecookers), formatMoney(s.details.ecookerCapex, curr), ASSUMPTIONS.ECOOKER_LIFESPAN_YRS))), h(CollapsibleSection, {
     title: lang === "sw" ? "Vidokezo vya kupikia" : "Cooking tips",
     lang: lang
   }, h("div", {

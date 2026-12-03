@@ -75,6 +75,15 @@ function checkLatLon(lat, lon) {
 let decodedBoundaries = null;
 
 // Rings are stored as integer lon/lat × 100, delta-encoded (see src/data/boundaries.js)
+// A point for the weather data: the school's coordinates, else the middle of its county or
+// region, else the capital
+function schoolLocation(inp) {
+  if (Number.isFinite(inp.lat) && Number.isFinite(inp.lon)) return { lat: inp.lat, lon: inp.lon, source: "coordinates" };
+  const b = inp.region && decodeBoundaries().find(x => x.country === inp.country && x.region === inp.region);
+  if (b) return { lat: Math.round((b.box[1] + b.box[3]) / 2 * 1000) / 1000, lon: Math.round((b.box[0] + b.box[2]) / 2 * 1000) / 1000, source: "region" };
+  return inp.country === "tanzania" ? { lat: -6.79, lon: 39.21, source: "country" } : { lat: -1.29, lon: 36.82, source: "country" };
+}
+
 function decodeBoundaries() {
   if (decodedBoundaries) return decodedBoundaries;
   decodedBoundaries = REGION_BOUNDARIES.map(([country, region, polygons]) => {

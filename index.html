@@ -349,6 +349,7 @@ function(a,b,c){if(!Vd(b))throw Error(n(200));return Wd(null,a,b,!1,c)};Q.unmoun
 // ============================================================
 // ASSUMPTIONS — every number the calculation engine uses.
 // Numbers marked (#n) refer to docs/assumptions.md.
+// Where every number comes from (source, or the reasoning behind it): docs/sources.md.
 // Change values here only; nothing else in the code should
 // contain a hard-coded price, factor or threshold.
 // ============================================================
@@ -369,9 +370,45 @@ const ASSUMPTIONS = {
   MAX_DISH_TIMES_PER_WEEK: 21, //           "how often is each dish cooked" upper limit
   MAX_INSTALLED_SOLAR_KW: 10000,
   STAFF_DEFAULT_FRACTION: 0.05, //          (#17) staff eating = 5% of students when left blank
-  USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ: 3.0, // (#31) lunch+supper baseline, literature 2.4–3.8 MJ
+  // (#31) Heat for lunch + supper when the school's fuel amounts are missing (dish factor 1.0).
+  // Firewood measured in Kenyan school kitchens gives 0.8–2.0 MJ of heat a person-day: Nyambane 2016
+  // (65 schools) 2.0, Adkins et al. 2010 about 1.0, WRI 2018 0.8. Insulated electric cookers need
+  // less (ECOCA 2025, Ecobora: about 0.2). 1.0 MJ is the middle of the firewood measurements.
+  // Was 3.0 MJ (no named source), then 0.5. Lotta's decision 2026-12-03; docs/sources.md.
+  USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ: 1.0,
   MAIN_MEAL_SCALE: 0.5, //                  each main meal = 50% of the baseline day
-  LIGHT_MEAL_SCALE: 0.1, //                 breakfast and teas = 10% each
+  // Breakfast and teas: the dish factor decides, as for main meals. In a school kitchen a
+  // porridge breakfast took as much firewood as a lunch (11.2 kg against 10.1, MECS/ECOCA 2025).
+  LIGHT_MEAL_SCALE: 0.5,
+  // A school's own dish entered as fuel is compared with rice in the same cooking test:
+  // 9.626 kg firewood for 427 people = factor 0.85 (MECS/ECOCA 2025). Other fuels count as
+  // firewood with the same useful heat (STOVE_EFFICIENCY below).
+  DISH_REF_FIREWOOD_KG: 9.626,
+  DISH_REF_PEOPLE: 427,
+  DISH_REF_FACTOR: 0.85,
+  // Standard components for the SAM simulation (sam/ssf_sam.py has the same values). From the
+  // Yennenga study (Wahlund & Holm 2026, table 10): 250 W panel SEK 1,200, LFP battery 15.36 kWh
+  // SEK 35,000, 4 kW hybrid inverter (price: INVERTER_COST_PER_KW_KES). 1 SEK = 12.6 KES.
+  SAM_COMPONENTS_KES: {
+    panel_w: 250, panel_price: 15150,
+    battery_kwh: 15.36, battery_price: 441800, battery_c_rate: 0.5, battery_min_soc: 10,
+    inverter_kw: 4, inverter_price: 160000,
+    install_fraction: 0.25, years: 30, battery_life: 15, inverter_life: 15,
+    battery_replace: 0.60, inverter_replace: 0.80, // same as BATTERY/INVERTER_REPLACEMENT_FACTOR
+    tilt: 10, dc_ac_ratio: 1.2, losses: 14
+  },
+  SAM_SERVER_URL: "http://127.0.0.1:8765",
+  SAM_TARGETS: [100, 99, 95, 90, 80, 70],
+  // ---- The school's other electricity use (lights, computers, pumps...), for SAM ----
+  // Diesel generator: about 0.33 L per kWh at half to three-quarter load for 10-50 kW sets
+  // (manufacturers' fuel charts, e.g. 20 kW: 1.3 US gal/h at 15 kW), so 3 kWh a litre.
+  GENERATOR_KWH_PER_L: 3.0,
+  // From monthly bills: 20% runs all the time (fridges, security lights, routers), 80% in the
+  // active hours of school days: 07-17, and 18-22 too where students board. A rough school shape.
+  OTHER_USE_BASE_SHARE: 0.2,
+  OTHER_USE_DAY_HOURS: [7, 17],
+  OTHER_USE_EVENING_HOURS: [18, 22],
+  OTHER_USE_NIGHT_HOURS: [22, 30], //       22:00 to 06:00 the next morning
   BREAKFAST_FRACTION: 0.20, //              informational (Thermofield)
 
   // ---- Scheffler + LPG (Thermofield, March 2024) ----
@@ -404,8 +441,13 @@ const ASSUMPTIONS = {
   INVERTER_OVERSIZE: 1.1,
   PV_OPEX_PER_KW_KES: 5000, //              per year
   PV_LIFESPAN_YRS: 30, //                   (#8)
-  BATTERY_LIFESPAN_YRS: 10, //              (#7)
-  INVERTER_LIFESPAN_YRS: 10, //             (#21)
+  // LFP: 4,000-6,000 cycles, one a day = 11-16 years; NREL ATB 15 years. Schools in practice run
+  // equipment until it fails (Devex 2019, Uganda Auditor General 2016), so the useful life is used.
+  BATTERY_LIFESPAN_YRS: 15, //              (#7) Lotta's decision 2026-12-03 (was 10)
+  INVERTER_LIFESPAN_YRS: 15, //             (#21) warranty 5-10 years, often 10-15 in use (was 10)
+  // A replacement costs a share of today's price because prices fall, not because of inflation
+  // (all costs are in today's money). LFP pack prices fell about 80% 2013-2023 (BNEF); 60% assumes
+  // a slower fall from here. Inverters fall more slowly. See docs/sources.md.
   BATTERY_REPLACEMENT_FACTOR: 0.60, //      (#22) share of original cost
   INVERTER_REPLACEMENT_FACTOR: 0.80, //     (#23)
   PV_SYSTEM_EFFICIENCY: 0.13, //            (#5) informational
@@ -424,7 +466,8 @@ const ASSUMPTIONS = {
   INDUCTION_BURNER_COST_KES: 125000, //     (#26) per 5–10 kW commercial unit
   INDUCTION_BURNERS_PER_200_STUDENTS: 2,
   MIN_INDUCTION_BURNERS: 2,
-  INDUCTION_BURNER_LIFESPAN_YRS: 6,
+  // Commercial cooking equipment lasts 10-15 years (Kitchenall 2024); no Kenya-specific source
+  INDUCTION_BURNER_LIFESPAN_YRS: 10, //     was 6 (no source)
   INDUCTION_BURNER_REPLACEMENT_FACTOR: 0.85,
   INDUCTION_COOKWARE_SET_COST_KES: 200000, // (#27) per set
   DINERS_PER_COOKWARE_SET: 400,
@@ -437,6 +480,32 @@ const ASSUMPTIONS = {
   NEW_POT_LITRES: 100, //                   size of the pots added when there are too few
   POT_LITRES_PER_DINER: 0.5, //             pot volume per person for one meal (Magnificat School TZ, Kibasila TZ)
   RESISTIVE_EFFICIENCY: 0.60, //            informational
+
+  // ---- Built-in e-cookers: electric pots with the heating element in the pot (Ecobora, Nairobi) ----
+  // Sources and reasoning: docs/sources.md, "Built-in e-cookers".
+  // Prices: Ecobora invoice EB-123-2026 (9 April 2026), USD, unit prices without VAT; 16% VAT added as on
+  // the invoice. Freight, AWB, handling, documents and agency fees on that invoice were for export and
+  // are left out; installation is free (invoice terms). Converted with the day's USD rate.
+  ECOOKER_SIZES: [
+    { litres: 200, kw: 9, priceUSD: 3713.10 },
+    { litres: 100, kw: 9, priceUSD: 3276.40 }
+  ],
+  ECOOKER_VAT: 0.16,
+  // Electricity to heat in the food. The element sits in the insulated pot wall, so less heat escapes than
+  // from a pot on a hob. MECS (2023) lab tests: same dishes need 83% (induction) and 77% (rice cooker,
+  // built-in element) of the hotplate's electricity, so 0.85 × 83 / 77 = 0.92.
+  ECOOKER_EFFICIENCY: 0.92,
+  // Pot volume per person for one meal: Ecobora's advice for a 375-portion school (140 kg of food) was
+  // 300 L of pots (WhatsApp, 2026), 0.8 L each
+  ECOOKER_LITRES_PER_DINER: 0.8,
+  // Average draw while cooking, as a share of the rated 9 kW: the thermostat cycles the element.
+  // Ecobora: 8.8 kWh for a 2-hour batch on a 9 kW pot = 4.4 kW = 49%. Thesis (Wahlund & Holm 2026)
+  // table 15 measured the same 4.4 kW average.
+  ECOOKER_AVG_POWER_SHARE: 0.49,
+  // Warranty is 3 years (Ecobora). 10 years is the same as a battery or inverter: a steel pot with an
+  // exchangeable element; the elements and thermostats are the parts that wear.
+  ECOOKER_LIFESPAN_YRS: 10,
+  ECOOKER_REPLACEMENT_FACTOR: 1.0, //       a new pot at today's price
 
   // ---- Financial ----
   HORIZON_YRS: 30, //                       (#10)
@@ -534,21 +603,25 @@ const LIVE_DATA = {
 // Solar irradiation per county/region: src/data/irradiance.js
 // ============================================================
 
-// Energy intensity multiplier per food, relative to the 3.0 MJ baseline.
-// ⚠️ Placeholders awaiting ISC validation (docs/assumptions.md §2).
+// Energy per serving of each dish, relative to the others (rice = 0.85 keeps the old scale).
+// From a whole-school cooking test in one Kenyan school kitchen: firewood per dish cooked for
+// about 427 people (MECS/ECOCA 2025, p.10): beans 12.8 kg, ugali 12.3, ndengu 13.0,
+// porridge 10.9, rice 9.6, vegetables + beef 9.3, cabbage/sukuma 4.6, mid-morning (tea) 9.4.
+// Factor = kg ÷ 9.626 × 0.85. Bread, eggs, cassava and potatoes: no source, older estimates.
+// groups: the kinds of meal a dish is served at (main = lunch and supper, light = breakfast and teas).
 const FOOD_ENERGY = {
-  ugali: { intensity: 1.3, category: "high" },
-  beans: { intensity: 1.3, category: "high" },
-  makande: { intensity: 1.25, category: "high" },
-  rice: { intensity: 0.85, category: "medium" },
-  greens: { intensity: 0.5, category: "low" },
-  stew: { intensity: 0.9, category: "medium" },
-  porridge: { intensity: 0.4, category: "low" },
-  tea: { intensity: 0.25, category: "low" },
-  bread: { intensity: 0.7, category: "medium" },
-  eggs: { intensity: 0.3, category: "low" },
-  cassava: { intensity: 0.5, category: "medium" },
-  potatoes: { intensity: 0.5, category: "medium" }
+  ugali: { intensity: 1.09, category: "high", groups: ["main"] },
+  beans: { intensity: 1.13, category: "high", groups: ["main"] },
+  makande: { intensity: 1.15, category: "high", groups: ["main"] }, //  maize + beans: like ndengu (13.0 kg)
+  rice: { intensity: 0.85, category: "medium", groups: ["main"] },
+  greens: { intensity: 0.41, category: "low", groups: ["main"] },
+  stew: { intensity: 0.82, category: "medium", groups: ["main"] },
+  porridge: { intensity: 0.96, category: "medium", groups: ["light"] },
+  tea: { intensity: 0.83, category: "medium", groups: ["light"] }, //  the "mid breakfast" meal in the test
+  bread: { intensity: 0.7, category: "medium", groups: ["light"] },
+  eggs: { intensity: 0.3, category: "low", groups: ["light"] },
+  cassava: { intensity: 0.5, category: "medium", groups: ["main", "light"] },
+  potatoes: { intensity: 0.5, category: "medium", groups: ["main"] }
 };
 
 // ---- Currencies ----
@@ -765,6 +838,15 @@ function checkLatLon(lat, lon) {
 let decodedBoundaries = null;
 
 // Rings are stored as integer lon/lat × 100, delta-encoded (see src/data/boundaries.js)
+// A point for the weather data: the school's coordinates, else the middle of its county or
+// region, else the capital
+function schoolLocation(inp) {
+  if (Number.isFinite(inp.lat) && Number.isFinite(inp.lon)) return { lat: inp.lat, lon: inp.lon, source: "coordinates" };
+  const b = inp.region && decodeBoundaries().find(x => x.country === inp.country && x.region === inp.region);
+  if (b) return { lat: Math.round((b.box[1] + b.box[3]) / 2 * 1000) / 1000, lon: Math.round((b.box[0] + b.box[2]) / 2 * 1000) / 1000, source: "region" };
+  return inp.country === "tanzania" ? { lat: -6.79, lon: 39.21, source: "country" } : { lat: -1.29, lon: 36.82, source: "country" };
+}
+
 function decodeBoundaries() {
   if (decodedBoundaries) return decodedBoundaries;
   decodedBoundaries = REGION_BOUNDARIES.map(([country, region, polygons]) => {
@@ -980,6 +1062,30 @@ const T = {
     dishMismatchTimes: "{0}: {1} of {2} meals a week are filled in. Adjust the numbers so they add up to exactly {2}.",
     dishMismatchPercent: "{0}: the shares add up to {1}%. Adjust them so they add up to exactly 100%.",
     dishMissing: "{0}: choose at least one dish.",
+    customAdd: "Add your own dish",
+    customDishTitle: "Your own dish",
+    customDishDefaultName: "Own dish",
+    customName: "Name of the dish",
+    customNamePh: "Name, for example githeri",
+    customHow: "How to give its energy",
+    customModeFactor: "Energy factor",
+    customModeFuel: "Fuel it takes",
+    customFactorLabel: "Energy factor",
+    customFactorHelp: "1.0 means about {0} MJ of useful heat per person and serving.",
+    customRefTitle: "Factors of the other dishes:",
+    customAmount: "Amount of fuel",
+    customFuel: "Fuel",
+    customPer: "Per",
+    customPerTime: "each time it is cooked",
+    customPerWeek: "a week, all servings",
+    customFuelHelp: "The fuel used to cook this dish for the whole school. With a weekly amount, the times a week you set below share it. It is compared with the cooking test the other dishes come from: rice took 9.6 kg of firewood for 427 people, factor 0.85.",
+    customResult: "Energy factor {0}, about {1} MJ of useful heat per person and serving.",
+    customNeedFactor: "Enter a factor. Without one the dish counts as 1.0.",
+    customNeedFuel: "Enter the amount of fuel. Without it the dish counts as 1.0.",
+    customNeedTimes: "Choose this dish and set how often it is served, so the weekly fuel can be shared over the servings.",
+    customNeedStudents: "Enter the number of students first, so the fuel can be shared per person.",
+    customRemove: "Remove",
+    customIncomplete: "{0}: give the dish a name and an energy factor or the fuel it takes.",
     // Step 5 - space and electricity
     spaceM2: "Outdoor space available near the kitchen (m²)",
     spaceM2Sub: "Open, flat ground that could hold solar cookers or panels. A rough estimate is fine.",
@@ -1021,8 +1127,97 @@ const T = {
     stepElecDesc: "This helps us judge whether the budget is better spent first on electricity for lights, computers and water.",
     solarCapacity: "Installed capacity (kWp)",
     solarCapacitySub: "The total panel power, usually on the inverter or the installer's invoice.",
-    solarPanels: "Number of panels",
-    solarPanelArea: "Area the panels cover (m²)",
+    solarInverterKW: "Inverter power (kW AC)",
+    solarInverterKWSub: "On the inverter's label or the installer's invoice.",
+    solarModuleType: "Type of panels",
+    solarModuleTypeSub: "Monocrystalline panels look black, polycrystalline panels look blue with a speckled pattern.",
+    solarModule_mono: "Monocrystalline (black)",
+    solarModule_poly: "Polycrystalline (blue)",
+    solarModule_thin: "Thin film",
+    solarMounting: "Where the panels are mounted",
+    solarMounting_roof: "On a roof",
+    solarMounting_ground: "On a frame on the ground",
+    solarFacing: "Which way the panels face",
+    solarFacingSub: "The direction the panels tilt towards.",
+    solarFacing_north: "North",
+    solarFacing_east: "East",
+    solarFacing_south: "South",
+    solarFacing_west: "West",
+    solarFacing_flat: "Flat, no tilt",
+    solarTilt: "Tilt of the panels (degrees)",
+    solarTiltSub: "0 is flat. Near the equator panels are often tilted 10 to 15 degrees.",
+    solarYear: "Year the panels were installed",
+    solarYearSub: "Panels give a little less power each year.",
+    gridFixedCharge: "Fixed charge on the electricity bill per month ({0})",
+    gridFixedChargeSub: "The part of the bill that does not depend on how many kWh are used.",
+    gridExport: "Can the school sell surplus solar power to the grid?",
+    gridExportSub: "For example through a net metering agreement with the power company.",
+    gridExport_net: "Yes, net metering",
+    gridExport_no: "No",
+    kitchenSolar: "Existing solar for a SAM model: {0}.",
+    samTitle: "SAM simulation on this computer",
+    samIntro: "SAM (System Advisor Model, NREL) simulates a year hour by hour with the cooking load above, plus the school's other electricity use when it is given: first the school's current system, then the cheapest number of standard panels, batteries and inverters for each share of the cooking electricity from solar.",
+    samChecking: "Looking for the SAM program on this computer...",
+    samOffline: "The SAM program is not running on this computer. Start sam\\start-sam-server.bat in the project folder (see sam/README.md), then press Try again. You can also save the input and run it later.",
+    samReady: "The SAM program is running on this computer.",
+    samOther: "The load is {0} kWh of cooking and {1} kWh of the school's other electricity a year; the shares from solar are of both together.",
+    samOversize: "100% costs {0}% more upfront than 99%. The last percent buys a lot of extra equipment for a few bad days: 99%, with the grid or gas for those days, is probably the better choice. (Flagged above {1}%.)",
+    samNoOversize: "100% costs {0}% more upfront than 99%, below the {1}% that would count as oversized.",
+    samYearsOk: "Checked against the real weather of {0} to {1}: the 100% system covers everything in every year.",
+    samYearsWorst: "Checked against the real weather of {0} to {1}: the worst year is {2}, when the 100% system covers {3}%. Reaching 100% even in {2} takes {4} panels and {5} batteries, {6} upfront ({7}% more). That is the oversized end: compare it with 99%.",
+    samYearsWorstNone: "Checked against the real weather of {0} to {1}: the worst year is {2}, when the 100% system covers {3}%. 100% in that year is not reached with the sizes tried (up to three days of battery).",
+    samYearsNone: "The real years 2005 to 2023 could not be fetched from PVGIS, so 100% is checked against the typical year only.",
+    kitchenOther_file: "The school's other electricity use, from the uploaded file: {0} kWh a year, at most {1} kW. SAM adds it to the cooking.",
+    kitchenOther_appliances: "The school's other electricity use, from the appliance list: {0} kWh a year, at most {1} kW. SAM adds it to the cooking.",
+    kitchenOther_bills: "The school's other electricity use, estimated from the grid bill and the generator diesel: {0} kWh a year, at most {1} kW. SAM adds it to the cooking.",
+    otherUseTitle: "The school's other electricity use",
+    otherUseSub: "Lights, computers, pumps, fridges. The SAM simulation adds it to the cooking, so the panels and batteries are sized for both.",
+    otherUseNone: "Leave out",
+    otherUseFileOpt: "Upload a file",
+    otherUseEstimateOpt: "Estimate it",
+    otherUseFileHelp: "A .csv or .txt file with one value per line, in kW: either 8,760 lines, one for each hour of the year from 1 January 00:00, or 24 lines for a typical school day (00:00 to 23:00), used on every school day. A heading line is allowed; with several columns the last number on each line counts. Meter readings in kWh per hour are the same numbers.",
+    otherUseFileOk: "Read {0}: {1} values, {2} kWh a year, at most {3} kW.",
+    otherUseFileErr_count: "The file has {0} values. It needs 8,760 (every hour of a year) or 24 (one school day).",
+    otherUseFileErr_notNumber: "Value {0} in the file is not a number.",
+    otherUseFileErr_negative: "Value {0} in the file is negative.",
+    otherUseGridKWh: "Grid electricity a month (kWh, from the bill)",
+    otherUseGenerator: "Generator: {0} litres of diesel a month, about {1} kWh (3 kWh a litre).",
+    otherUseBillsHelp: "Spread as a school uses it: 20% all the time, the rest in school hours (07:00 to 17:00, and 18:00 to 22:00 where students board). For a better picture, list the appliances instead.",
+    otherUseAppliancesTitle: "Or list the appliances (used instead of the bill)",
+    otherUseAdd: "Add appliance",
+    otherUseRemove: "Remove",
+    otherUseName: "What",
+    otherUseCount: "Number",
+    otherUseWatts: "Watts each",
+    otherUseHours: "Hours a day",
+    otherUseWhen: "When",
+    otherWhen_day: "School day (07 to 17)",
+    otherWhen_evening: "Evening (18 to 22)",
+    otherWhen_night: "Night (22 to 06)",
+    otherWhen_allday: "Day and night, every day",
+    otherUseResult: "About {0} kWh a year, at most {1} kW in one hour.",
+    otherUseNoResult: "Enter the bill, the generator diesel or the appliances to get an estimate.",
+    samAppliance: "Cooking with",
+    samApplianceInduction: "Induction hobs",
+    samApplianceEcooker: "Built-in e-cookers",
+    samRunning: "Simulating. This takes about half a minute to a few minutes...",
+    samError: "The simulation failed: {0}",
+    samRun: "Run SAM simulation",
+    samRetry: "Try again",
+    samDownload: "Save SAM input",
+    samToday: "Today, with induction cooking and the school's current system: {0} kWh a year from the grid, on average {1} a month. Solar covers {2}% of the cooking electricity.",
+    samTodayGas: "Today, with induction cooking and the school's current system: {0} kWh a year not covered by solar, cooked with gas for on average {1} a month. Solar covers {2}% of the cooking electricity.",
+    samColTarget: "Solar share",
+    samColPanels: "New panels",
+    samColBatteries: "New batteries",
+    samColInverters: "New inverters",
+    samColUpfront: "Upfront, installed",
+    samColGrid: "Grid a month",
+    samColGas: "Gas a month",
+    samColTotal: "{0}-year cost",
+    samUnreachable: "Not reached with the sizes tried.",
+    samNotes: "Standard components: {0} W panel, {1} kWh LFP battery, {2} kW hybrid inverter, prices from the Yennenga study. Weather: {3}. {4} simulations in {5} s. The {6}-year cost adds battery and inverter replacements and the electricity still bought, without price increases. ★ = lowest {6}-year cost.",
+    kitchenGrid: "Grid for a SAM model: {0}.",
     solarRoofFree: "Roof area available for more panels (m²)",
     batteryQ: "Does the school have battery storage?",
     batteryKWh: "Battery capacity (kWh)",
@@ -1035,8 +1230,19 @@ const T = {
     battery_li_other: "Other lithium-ion (e.g. NMC)",
     battery_other: "Other",
     battery_unknown: "Don't know",
-    batteryNotes: "Other information about the system",
-    batteryNotesPh: "e.g. age, condition, what the solar and battery power today",
+    batteryVoltage: "Battery bank voltage",
+    batteryVoltageSub: "The nominal voltage of the whole bank, often on the inverter.",
+    batteryVoltageHigh: "High voltage (over 100 V)",
+    batteryPowerKW: "Inverter or charger power (kW)",
+    batteryPowerKWSub: "The most the battery can charge or discharge at once, usually the power of the hybrid or battery inverter.",
+    batteryMinSoc: "Lowest charge level allowed (%)",
+    batteryMinSocSub: "In the inverter settings. Often 20% for lithium and 50% for lead-acid.",
+    batteryCoupling: "How the battery is connected",
+    batteryCoupling_dc: "DC: through the solar charge controller or a hybrid inverter",
+    batteryCoupling_ac: "AC: through its own battery inverter",
+    batteryYear: "Year the battery was installed",
+    batteryYearSub: "Batteries lose capacity with age and use.",
+    kitchenBattery: "Existing battery for a SAM model: {0}.",
     gridPriceEnter: "Enter the price per kWh from your electricity bill, including VAT.",
     generatorQ: "Does the school have a diesel generator?",
     generatorCost: "Monthly spend on diesel for the generator ({0})",
@@ -1137,8 +1343,9 @@ const T = {
     kitchenPotsOk: "Pots: one meal for {0} people needs about {1} litres. Your pots are magnetic, so no new pots are counted.",
     kitchenPotsHobs: "Each hob needs its own pot, so with {0} hobs the new pots needed are {1} in all.",
     kitchenEnergyFuel: "Heat: {0} MJ a person and day, from the fuel you entered (assumed share that reaches the pot: gas 50%, firewood 15%, charcoal 25%, electric 60%).",
-    kitchenEnergyDefault: "Heat: {0} MJ a person and day from the standard value of 3.0 MJ. Enter amounts for every fuel to use the school's own.",
+    kitchenEnergyDefault: "Heat: {0} MJ a person and day from the standard value of 1.0 MJ. Enter amounts for every fuel to use the school's own.",
     kitchenHobs: "Hobs: {0} induction hobs of 8 kW. The most demanding meal is {1}: {2} kWh of electricity to cook between {3} and {4} (85% efficiency).",
+    kitchenEcooker: "Built-in e-cookers instead: {0} L of pots for {1} people (0.8 L each): {2}, 9 kW each. The most demanding meal ({3}) needs {4} kWh between {5} and {6} (92% efficiency); while cooking the pots draw {7} kW on average, as the thermostat switches the elements on and off (49% of the rated power). Year: {8} kWh, at most {9} kW in one hour.",
     kitchenYear: "Year: {0} kWh of cooking electricity on {1} school days ({2} school calendar), at most {3} kW in one hour.",
     downloadSam: "Download hourly file for SAM",
     downloadPlan: "Download meal plan (CSV)",
@@ -1173,10 +1380,13 @@ const T = {
     startNew: "Start New Assessment",
     inductionRequired: "Induction Equipment Required",
     inductionDesc: "This solution requires commercial induction cookers and induction-compatible cookware (stainless steel or cast iron with flat bottoms).",
+    ecookerTitle: "Built-in e-cookers",
+    ecookerDesc: "{0} insulated electric pots with their own 9 kW element ({1}). Price from the Ecobora invoice of April 2026 with 16% VAT, without freight, installation included: {2}, part of the upfront cost above. They are assumed to last {3} years (the warranty is 3 years); replacements are in the 30-year cost. No other pots are needed.",
+    ecookerPots: "Built-in e-cookers",
     inductionCostIncluded: "Induction equipment cost of {0} is included in the CAPEX above.",
     inductionNewCookware: "Your current aluminum pots are not compatible, so new cookware cost is included.",
     inductionExistingOk: "Your existing cookware should be compatible. Verify with a magnet test (magnet sticks = works).",
-    inductionLifespan: "Induction burners last ~6 years in heavy institutional use. Replacement costs are included in the 30-year TCO. Scheffler solar thermal does NOT require new cookware. It works with your existing pots.",
+    inductionLifespan: "Induction burners are assumed to last about 10 years in heavy institutional use. Replacement costs are included in the 30-year TCO. Scheffler solar thermal does NOT require new cookware. It works with your existing pots.",
     // Export
     exportPDF: "Download PDF Report",
     exportText: "Copy Summary for WhatsApp",
@@ -1205,11 +1415,15 @@ const T = {
     low: "low",
     // Solutions
     solName_scheffler_lpg: "Scheffler + LPG Hybrid",
-    solName_pv_battery: "Solar PV + Battery (full coverage)",
-    solName_pv_lpg: "Solar PV {0}% + LPG",
+    solName_pv_battery: "Solar PV + Battery + induction (full coverage)",
+    solName_pv_lpg: "Solar PV {0}% + induction + LPG",
     solDesc_scheffler_lpg: "Solar thermal dishes provide baseload cooking energy. LPG backup handles breakfast, dinner, and cloudy days.",
     solDesc_pv_battery: "Solar panels with battery storage power induction cookers and cover all cooking energy, with no gas. Sized for the least sunny month. Highest upfront cost. Requires induction-compatible cookware.",
     solDesc_pv_lpg: "Solar panels with a battery power induction cookers and cover about {0}% of the cooking energy over the year. LPG covers the rest, mostly in cloudy weather. Requires induction-compatible cookware.",
+    solName_ecooker_battery: "Solar PV + Battery + built-in e-cookers (full coverage)",
+    solName_ecooker_lpg: "Solar PV {0}% + built-in e-cookers + LPG",
+    solDesc_ecooker_battery: "Solar panels with battery storage power electric cooking pots with the heating element built into the pot, and cover all cooking energy, with no gas. Sized for the least sunny month. The pots replace the school's cookware, so no new pots are needed.",
+    solDesc_ecooker_lpg: "Solar panels with a battery power electric cooking pots with the heating element built into the pot, and cover about {0}% of the cooking energy over the year. LPG covers the rest, mostly in cloudy weather. The pots replace the school's cookware.",
     pvCoverageTitle: "Solar PV coverage",
     pvCoverageDesc: "How much of the cooking energy the solar PV system should cover over the year. Full coverage means no gas; lower coverage keeps LPG as backup. Pick several to compare them side by side.",
     pvCoverageFull: "Full coverage",
@@ -1237,7 +1451,7 @@ const T = {
     recSchefflerSize: "You would need {0} parabolic dishes, requiring about {1} m² of unshaded outdoor space near your kitchen.",
     recSpaceShortfall: "That is about {0} m² more than the space you selected, so a site visit must confirm the dishes fit.",
     recSchefflerElec: "Because your school has significant unmet electrical needs, solar thermal for cooking is especially advantageous: it frees up your budget and any future PV capacity for lighting, computers, and water pumping.",
-    recPvBatteryLife: "The solar panels last 30+ years (batteries and inverter need replacement around year 10).",
+    recPvBatteryLife: "The solar panels last 30+ years (batteries and inverter need replacement around year 15).",
     recPvLife: "The solar panels last 30+ years.",
     recPvBatterySize: "You would need a {0} kW solar array with {1} kWh of battery storage.",
     recPvLpgSize: "You would need a {0} kW solar array with {1} kWh of battery storage, covering about {2}% of the cooking energy, plus your existing LPG setup for the rest.",
@@ -1385,6 +1599,30 @@ const T = {
     dishMismatchTimes: "{0}: milo {1} kati ya {2} kwa wiki imejazwa. Rekebisha namba zijumlishe {2} kamili.",
     dishMismatchPercent: "{0}: asilimia zinajumlisha {1}%. Zirekebishe zijumlishe 100% kamili.",
     dishMissing: "{0}: chagua angalau chakula kimoja.",
+    customAdd: "Ongeza chakula chako",
+    customDishTitle: "Chakula chako",
+    customDishDefaultName: "Chakula chako",
+    customName: "Jina la chakula",
+    customNamePh: "Jina, kwa mfano githeri",
+    customHow: "Jinsi ya kutoa nishati yake",
+    customModeFactor: "Kipimo cha nishati",
+    customModeFuel: "Nishati kinachotumia",
+    customFactorLabel: "Kipimo cha nishati",
+    customFactorHelp: "1.0 ina maana takriban MJ {0} za joto la kupikia kwa mtu kwa mlo.",
+    customRefTitle: "Vipimo vya vyakula vingine:",
+    customAmount: "Kiasi cha nishati",
+    customFuel: "Nishati",
+    customPer: "Kwa",
+    customPerTime: "kila kinapopikwa",
+    customPerWeek: "kwa wiki, milo yote",
+    customFuelHelp: "Nishati inayotumika kupika chakula hiki kwa shule nzima. Kwa kiasi cha wiki, mara kwa wiki unazoweka hapa chini zinakigawanya. Kinalinganishwa na jaribio la kupika ambalo vyakula vingine vinatoka: wali ulitumia kg 9.6 za kuni kwa watu 427, kipimo 0.85.",
+    customResult: "Kipimo cha nishati {0}, takriban MJ {1} za joto la kupikia kwa mtu kwa mlo.",
+    customNeedFactor: "Weka kipimo. Bila kipimo chakula kinahesabiwa 1.0.",
+    customNeedFuel: "Weka kiasi cha nishati. Bila hicho chakula kinahesabiwa 1.0.",
+    customNeedTimes: "Chagua chakula hiki na uweke mara kinapotolewa, ili nishati ya wiki igawanywe kwa milo.",
+    customNeedStudents: "Weka idadi ya wanafunzi kwanza, ili nishati igawanywe kwa kila mtu.",
+    customRemove: "Ondoa",
+    customIncomplete: "{0}: kipe chakula jina na kipimo cha nishati au nishati kinachotumia.",
     // Step 5 - space and electricity
     spaceM2: "Nafasi ya nje inayopatikana karibu na jikoni (m²)",
     spaceM2Sub: "Ardhi wazi na tambarare inayoweza kubeba vipika vya jua au paneli. Makadirio yanatosha.",
@@ -1426,8 +1664,97 @@ const T = {
     stepElecDesc: "Hii inatusaidia kutathmini kama bajeti itumike kwanza kwa umeme wa taa, kompyuta na maji.",
     solarCapacity: "Uwezo uliowekwa (kWp)",
     solarCapacitySub: "Jumla ya nguvu za paneli, kwa kawaida kwenye inverta au ankara ya fundi.",
-    solarPanels: "Idadi ya paneli",
-    solarPanelArea: "Eneo linalofunikwa na paneli (m²)",
+    solarInverterKW: "Nguvu ya inverta (kW AC)",
+    solarInverterKWSub: "Kwenye lebo ya inverta au ankara ya fundi.",
+    solarModuleType: "Aina ya paneli",
+    solarModuleTypeSub: "Paneli za monocrystalline ni nyeusi, za polycrystalline ni za bluu zenye madoa.",
+    solarModule_mono: "Monocrystalline (nyeusi)",
+    solarModule_poly: "Polycrystalline (bluu)",
+    solarModule_thin: "Filamu nyembamba",
+    solarMounting: "Paneli zimewekwa wapi",
+    solarMounting_roof: "Juu ya paa",
+    solarMounting_ground: "Kwenye fremu ardhini",
+    solarFacing: "Paneli zinaelekea upande gani",
+    solarFacingSub: "Upande ambao paneli zimeinamia.",
+    solarFacing_north: "Kaskazini",
+    solarFacing_east: "Mashariki",
+    solarFacing_south: "Kusini",
+    solarFacing_west: "Magharibi",
+    solarFacing_flat: "Tambarare, hazijainama",
+    solarTilt: "Mwinamo wa paneli (nyuzi)",
+    solarTiltSub: "0 ni tambarare. Karibu na ikweta paneli mara nyingi huinamishwa nyuzi 10 hadi 15.",
+    solarYear: "Mwaka paneli zilipowekwa",
+    solarYearSub: "Paneli hutoa nguvu kidogo kidogo kila mwaka.",
+    gridFixedCharge: "Ada ya kudumu kwenye bili ya umeme kwa mwezi ({0})",
+    gridFixedChargeSub: "Sehemu ya bili isiyotegemea kWh zinazotumika.",
+    gridExport: "Je, shule inaweza kuuza umeme wa ziada wa jua kwa gridi?",
+    gridExportSub: "Kwa mfano kupitia makubaliano ya net metering na kampuni ya umeme.",
+    gridExport_net: "Ndiyo, net metering",
+    gridExport_no: "Hapana",
+    kitchenSolar: "Umeme wa jua uliopo kwa modeli ya SAM: {0}.",
+    samTitle: "Uigaji wa SAM kwenye kompyuta hii",
+    samIntro: "SAM (System Advisor Model, NREL) huiga mwaka saa kwa saa kwa mzigo wa kupikia hapo juu, pamoja na matumizi mengine ya umeme ya shule yakitolewa: kwanza mfumo wa sasa wa shule, kisha idadi nafuu zaidi ya paneli, betri na inverta za kawaida kwa kila sehemu ya umeme wa kupikia kutoka jua.",
+    samChecking: "Inatafuta programu ya SAM kwenye kompyuta hii...",
+    samOffline: "Programu ya SAM haifanyi kazi kwenye kompyuta hii. Anzisha sam\\start-sam-server.bat kwenye folda ya mradi (tazama sam/README.md), kisha bonyeza Jaribu tena. Unaweza pia kuhifadhi data na kuiendesha baadaye.",
+    samReady: "Programu ya SAM inafanya kazi kwenye kompyuta hii.",
+    samOther: "Mzigo ni kWh {0} za kupikia na kWh {1} za umeme mwingine wa shule kwa mwaka; sehemu kutoka jua ni za vyote viwili pamoja.",
+    samOversize: "100% inagharimu {0}% zaidi mwanzoni kuliko 99%. Asilimia ya mwisho inanunua vifaa vingi vya ziada kwa siku chache mbaya: 99%, pamoja na gridi au gesi kwa siku hizo, huenda ni chaguo bora. (Huonyeshwa zaidi ya {1}%.)",
+    samNoOversize: "100% inagharimu {0}% zaidi mwanzoni kuliko 99%, chini ya {1}% ambayo ingehesabiwa kuwa kubwa kupita kiasi.",
+    samYearsOk: "Imekaguliwa dhidi ya hali halisi ya hewa ya {0} hadi {1}: mfumo wa 100% unatosheleza kila kitu kila mwaka.",
+    samYearsWorst: "Imekaguliwa dhidi ya hali halisi ya hewa ya {0} hadi {1}: mwaka mbaya zaidi ni {2}, ambapo mfumo wa 100% unatoa {3}%. Kufikia 100% hata mwaka {2} kunahitaji paneli {4} na betri {5}, {6} mwanzoni ({7}% zaidi). Huo ni upande wa ukubwa kupita kiasi: linganisha na 99%.",
+    samYearsWorstNone: "Imekaguliwa dhidi ya hali halisi ya hewa ya {0} hadi {1}: mwaka mbaya zaidi ni {2}, ambapo mfumo wa 100% unatoa {3}%. 100% katika mwaka huo haifikiwi kwa ukubwa uliojaribiwa (hadi siku tatu za betri).",
+    samYearsNone: "Miaka halisi 2005 hadi 2023 haikuweza kupatikana kutoka PVGIS, kwa hivyo 100% imekaguliwa dhidi ya mwaka wa kawaida tu.",
+    kitchenOther_file: "Matumizi mengine ya umeme ya shule, kutoka faili iliyopakiwa: kWh {0} kwa mwaka, hadi kW {1}. SAM huyaongeza kwenye kupikia.",
+    kitchenOther_appliances: "Matumizi mengine ya umeme ya shule, kutoka orodha ya vifaa: kWh {0} kwa mwaka, hadi kW {1}. SAM huyaongeza kwenye kupikia.",
+    kitchenOther_bills: "Matumizi mengine ya umeme ya shule, yamekadiriwa kutoka bili ya gridi na dizeli ya jenereta: kWh {0} kwa mwaka, hadi kW {1}. SAM huyaongeza kwenye kupikia.",
+    otherUseTitle: "Matumizi mengine ya umeme ya shule",
+    otherUseSub: "Taa, kompyuta, pampu, friji. Uigaji wa SAM huyaongeza kwenye kupikia, kwa hivyo paneli na betri hupimwa kwa vyote viwili.",
+    otherUseNone: "Acha",
+    otherUseFileOpt: "Pakia faili",
+    otherUseEstimateOpt: "Kadiria",
+    otherUseFileHelp: "Faili ya .csv au .txt yenye thamani moja kwa kila mstari, kwa kW: mistari 8,760, mmoja kwa kila saa ya mwaka kuanzia 1 Januari 00:00, au mistari 24 ya siku ya kawaida ya shule (00:00 hadi 23:00), inayotumika kila siku ya shule. Mstari wa kichwa unaruhusiwa; kukiwa na safu kadhaa, nambari ya mwisho ya kila mstari ndiyo inayohesabiwa. Usomaji wa mita kwa kWh kwa saa ni nambari zile zile.",
+    otherUseFileOk: "Imesoma {0}: thamani {1}, kWh {2} kwa mwaka, hadi kW {3}.",
+    otherUseFileErr_count: "Faili ina thamani {0}. Inahitaji 8,760 (kila saa ya mwaka) au 24 (siku moja ya shule).",
+    otherUseFileErr_notNumber: "Thamani {0} katika faili si nambari.",
+    otherUseFileErr_negative: "Thamani {0} katika faili ni hasi.",
+    otherUseGridKWh: "Umeme wa gridi kwa mwezi (kWh, kutoka bili)",
+    otherUseGenerator: "Jenereta: lita {0} za dizeli kwa mwezi, takriban kWh {1} (kWh 3 kwa lita).",
+    otherUseBillsHelp: "Imegawanywa kama shule inavyotumia: 20% wakati wote, iliyobaki saa za shule (07:00 hadi 17:00, na 18:00 hadi 22:00 wanafunzi wanapolala shuleni). Kwa picha bora, orodhesha vifaa badala yake.",
+    otherUseAppliancesTitle: "Au orodhesha vifaa (vinatumika badala ya bili)",
+    otherUseAdd: "Ongeza kifaa",
+    otherUseRemove: "Ondoa",
+    otherUseName: "Nini",
+    otherUseCount: "Idadi",
+    otherUseWatts: "Wati kila kimoja",
+    otherUseHours: "Saa kwa siku",
+    otherUseWhen: "Lini",
+    otherWhen_day: "Siku ya shule (07 hadi 17)",
+    otherWhen_evening: "Jioni (18 hadi 22)",
+    otherWhen_night: "Usiku (22 hadi 06)",
+    otherWhen_allday: "Mchana na usiku, kila siku",
+    otherUseResult: "Takriban kWh {0} kwa mwaka, hadi kW {1} kwa saa moja.",
+    otherUseNoResult: "Ingiza bili, dizeli ya jenereta au vifaa ili kupata makadirio.",
+    samAppliance: "Kupika kwa",
+    samApplianceInduction: "Majiko ya induction",
+    samApplianceEcooker: "Sufuria za umeme",
+    samRunning: "Inaiga. Hii inachukua nusu dakika hadi dakika chache...",
+    samError: "Uigaji umeshindwa: {0}",
+    samRun: "Endesha uigaji wa SAM",
+    samRetry: "Jaribu tena",
+    samDownload: "Hifadhi data ya SAM",
+    samToday: "Leo, kwa kupika kwa induction na mfumo wa sasa wa shule: kWh {0} kwa mwaka kutoka gridi, wastani {1} kwa mwezi. Jua linatoa {2}% ya umeme wa kupikia.",
+    samTodayGas: "Leo, kwa kupika kwa induction na mfumo wa sasa wa shule: kWh {0} kwa mwaka zisizotolewa na jua, zinapikwa kwa gesi kwa wastani {1} kwa mwezi. Jua linatoa {2}% ya umeme wa kupikia.",
+    samColTarget: "Sehemu ya jua",
+    samColPanels: "Paneli mpya",
+    samColBatteries: "Betri mpya",
+    samColInverters: "Inverta mpya",
+    samColUpfront: "Gharama ya awali",
+    samColGrid: "Gridi kwa mwezi",
+    samColGas: "Gesi kwa mwezi",
+    samColTotal: "Gharama ya miaka {0}",
+    samUnreachable: "Haikufikiwa kwa ukubwa uliojaribiwa.",
+    samNotes: "Vifaa vya kawaida: paneli ya W {0}, betri ya LFP ya kWh {1}, inverta mseto ya kW {2}, bei kutoka utafiti wa Yennenga. Hali ya hewa: {3}. Uigaji {4} kwa sekunde {5}. Gharama ya miaka {6} inaongeza kubadilisha betri na inverta na umeme unaonunuliwa bado, bila ongezeko la bei. ★ = gharama ya chini kabisa ya miaka {6}.",
+    kitchenGrid: "Gridi kwa modeli ya SAM: {0}.",
     solarRoofFree: "Eneo la paa linalopatikana kwa paneli zaidi (m²)",
     batteryQ: "Je, shule ina hifadhi ya betri?",
     batteryKWh: "Uwezo wa betri (kWh)",
@@ -1440,8 +1767,19 @@ const T = {
     battery_li_other: "Lithiamu-ioni nyingine (mf. NMC)",
     battery_other: "Nyingine",
     battery_unknown: "Sijui",
-    batteryNotes: "Maelezo mengine kuhusu mfumo",
-    batteryNotesPh: "mf. umri, hali, umeme wa jua na betri unaendesha nini leo",
+    batteryVoltage: "Volteji ya betri",
+    batteryVoltageSub: "Volteji ya kawaida ya betri zote pamoja, mara nyingi iko kwenye inverter.",
+    batteryVoltageHigh: "Volteji ya juu (zaidi ya 100 V)",
+    batteryPowerKW: "Nguvu ya inverter au chaja (kW)",
+    batteryPowerKWSub: "Kiwango cha juu betri inaweza kuchaji au kutoa kwa wakati mmoja, kwa kawaida nguvu ya inverter.",
+    batteryMinSoc: "Kiwango cha chini cha chaji kinachoruhusiwa (%)",
+    batteryMinSocSub: "Kwenye mipangilio ya inverter. Mara nyingi 20% kwa lithiamu na 50% kwa asidi ya risasi.",
+    batteryCoupling: "Jinsi betri imeunganishwa",
+    batteryCoupling_dc: "DC: kupitia kidhibiti cha chaji ya jua au inverter mseto",
+    batteryCoupling_ac: "AC: kupitia inverter yake ya betri",
+    batteryYear: "Mwaka betri ilipowekwa",
+    batteryYearSub: "Betri hupoteza uwezo kwa umri na matumizi.",
+    kitchenBattery: "Betri iliyopo kwa modeli ya SAM: {0}.",
     gridPriceEnter: "Andika bei kwa kWh kutoka kwenye bili yako ya umeme, pamoja na VAT.",
     generatorQ: "Je, shule ina jenereta ya dizeli?",
     generatorCost: "Matumizi ya dizeli kwa jenereta kwa mwezi ({0})",
@@ -1542,8 +1880,9 @@ const T = {
     kitchenPotsOk: "Sufuria: mlo mmoja kwa watu {0} unahitaji takriban lita {1}. Sufuria zenu ni za sumaku, kwa hivyo hakuna sufuria mpya zilizohesabiwa.",
     kitchenPotsHobs: "Kila jiko linahitaji sufuria yake, kwa hivyo majiko {0} yanahitaji sufuria mpya {1} kwa jumla.",
     kitchenEnergyFuel: "Joto: MJ {0} kwa mtu kwa siku, kutoka kwa nishati uliyoingiza (sehemu inayofika sufuriani inakadiriwa: gesi 50%, kuni 15%, mkaa 25%, umeme 60%).",
-    kitchenEnergyDefault: "Joto: MJ {0} kwa mtu kwa siku kutoka kwa thamani ya kawaida ya MJ 3.0. Ingiza kiasi cha kila nishati ili kutumia cha shule yenyewe.",
+    kitchenEnergyDefault: "Joto: MJ {0} kwa mtu kwa siku kutoka kwa thamani ya kawaida ya MJ 1.0. Ingiza kiasi cha kila nishati ili kutumia cha shule yenyewe.",
     kitchenHobs: "Majiko: majiko {0} ya induction ya kW 8. Mlo unaohitaji zaidi ni {1}: kWh {2} za umeme kupika kati ya {3} na {4} (ufanisi 85%).",
+    kitchenEcooker: "Badala yake sufuria za umeme: lita {0} za sufuria kwa watu {1} (lita 0.8 kila mmoja): {2}, kW 9 kila moja. Mlo unaohitaji zaidi ({3}) unahitaji kWh {4} kati ya {5} na {6} (ufanisi 92%); wakati wa kupika sufuria hutumia wastani wa kW {7}, kwa kuwa thermostat huwasha na kuzima vipengele (49% ya nguvu kamili). Mwaka: kWh {8}, hadi kW {9} kwa saa moja.",
     kitchenYear: "Mwaka: kWh {0} za umeme wa kupikia kwa siku {1} za shule (kalenda ya shule ya {2}), hadi kW {3} kwa saa moja.",
     downloadSam: "Pakua faili ya saa kwa SAM",
     downloadPlan: "Pakua mpango wa milo (CSV)",
@@ -1578,10 +1917,13 @@ const T = {
     startNew: "Anza Tathmini Mpya",
     inductionRequired: "Vifaa vya Induction Vinahitajika",
     inductionDesc: "Suluhisho hili linahitaji majiko ya kibiashara ya induction na sufuria zinazofaa induction (chuma cha pua au cast iron yenye sehemu za chini tambarare).",
+    ecookerTitle: "Sufuria za umeme zilizojengewa kipengele",
+    ecookerDesc: "Sufuria {0} za umeme zenye kinga ya joto na kipengele chake cha kW 9 ({1}). Bei kutoka ankara ya Ecobora ya Aprili 2026 pamoja na VAT 16%, bila usafirishaji, ufungaji umejumuishwa: {2}, sehemu ya gharama ya awali hapo juu. Zinadhaniwa kudumu miaka {3} (dhamana ni miaka 3); gharama za kubadilisha ziko katika gharama ya miaka 30. Hakuna sufuria nyingine zinazohitajika.",
+    ecookerPots: "Sufuria za umeme",
     inductionCostIncluded: "Gharama ya vifaa vya induction ya {0} imejumuishwa katika CAPEX hapo juu.",
     inductionNewCookware: "Sufuria zako za sasa za alumini hazifai, kwa hivyo gharama ya sufuria mpya imejumuishwa.",
     inductionExistingOk: "Sufuria zako za sasa zinafaa. Thibitisha kwa jaribio la sumaku (sumaku ikishikamana = inafanya kazi).",
-    inductionLifespan: "Majiko ya induction hudumu ~miaka 6 katika matumizi mazito ya kitaasisi. Gharama za kubadilisha zimejumuishwa katika TCO ya miaka 30. Scheffler ya jua HAIHITAJI sufuria mpya. Inafanya kazi na sufuria zako za sasa.",
+    inductionLifespan: "Majiko ya induction yanadhaniwa kudumu takriban miaka 10 katika matumizi mazito ya kitaasisi. Gharama za kubadilisha zimejumuishwa katika TCO ya miaka 30. Scheffler ya jua HAIHITAJI sufuria mpya. Inafanya kazi na sufuria zako za sasa.",
     // Export
     exportPDF: "Pakua Ripoti ya PDF",
     exportText: "Nakili Muhtasari kwa WhatsApp",
@@ -1610,11 +1952,15 @@ const T = {
     low: "chini",
     // Suluhisho
     solName_scheffler_lpg: "Scheffler + LPG",
-    solName_pv_battery: "Sola PV + Betri (kamili)",
-    solName_pv_lpg: "Sola PV {0}% + LPG",
+    solName_pv_battery: "Sola PV + Betri + induction (kamili)",
+    solName_pv_lpg: "Sola PV {0}% + induction + LPG",
     solDesc_scheffler_lpg: "Sahani za joto la jua hutoa nishati kuu ya kupikia. LPG ya akiba hutumika kwa kifungua kinywa, chakula cha jioni, na siku za mawingu.",
     solDesc_pv_battery: "Paneli za sola pamoja na betri huendesha majiko ya induction na hutoa nishati yote ya kupikia, bila gesi. Imepimwa kwa mwezi wenye jua kidogo zaidi. Gharama ya awali ni kubwa zaidi. Inahitaji sufuria zinazofaa induction.",
     solDesc_pv_lpg: "Paneli za sola pamoja na betri huendesha majiko ya induction na hutoa takriban {0}% ya nishati ya kupikia kwa mwaka. LPG hutoa iliyobaki, hasa wakati wa mawingu. Inahitaji sufuria zinazofaa induction.",
+    solName_ecooker_battery: "Sola PV + Betri + sufuria za umeme (kamili)",
+    solName_ecooker_lpg: "Sola PV {0}% + sufuria za umeme + LPG",
+    solDesc_ecooker_battery: "Paneli za sola pamoja na betri huendesha sufuria za umeme zenye kipengele cha joto ndani ya sufuria, na hutoa nishati yote ya kupikia, bila gesi. Imepimwa kwa mwezi wenye jua kidogo zaidi. Sufuria hizi zinachukua nafasi ya vyombo vya shule, kwa hivyo sufuria mpya hazihitajiki.",
+    solDesc_ecooker_lpg: "Paneli za sola pamoja na betri huendesha sufuria za umeme zenye kipengele cha joto ndani ya sufuria, na hutoa takriban {0}% ya nishati ya kupikia kwa mwaka. LPG hutoa iliyobaki, hasa wakati wa mawingu. Sufuria hizi zinachukua nafasi ya vyombo vya shule.",
     pvCoverageTitle: "Kiwango cha sola PV",
     pvCoverageDesc: "Sehemu ya nishati ya kupikia ambayo mfumo wa sola PV unapaswa kutoa kwa mwaka. Kamili inamaanisha bila gesi; kiwango cha chini huweka LPG kama akiba. Chagua zaidi ya kimoja ili kulinganisha.",
     pvCoverageFull: "Kamili",
@@ -1642,7 +1988,7 @@ const T = {
     recSchefflerSize: "Utahitaji sahani {0} za paraboliki, zinazohitaji takriban m² {1} za nafasi ya nje isiyo na kivuli karibu na jiko.",
     recSpaceShortfall: "Hiyo ni takriban m² {0} zaidi ya nafasi uliyochagua, kwa hivyo ziara ya mtaalamu lazima ithibitishe kuwa sahani zitatosha.",
     recSchefflerElec: "Kwa kuwa shule yako ina mahitaji makubwa ya umeme ambayo hayajatimizwa, kupika kwa joto la jua kuna faida zaidi: kunaacha bajeti yako na uwezo wa PV wa baadaye kwa taa, kompyuta, na pampu za maji.",
-    recPvBatteryLife: "Paneli za sola hudumu zaidi ya miaka 30 (betri na inverter zinahitaji kubadilishwa karibu mwaka wa 10).",
+    recPvBatteryLife: "Paneli za sola hudumu zaidi ya miaka 30 (betri na inverter zinahitaji kubadilishwa karibu mwaka wa 15).",
     recPvLife: "Paneli za sola hudumu zaidi ya miaka 30.",
     recPvBatterySize: "Utahitaji mfumo wa sola wa kW {0} pamoja na betri ya kWh {1}.",
     recPvLpgSize: "Utahitaji mfumo wa sola wa kW {0} pamoja na betri ya kWh {1}, ukitoa takriban {2}% ya nishati ya kupikia, na LPG yako ya sasa kwa iliyobaki.",
@@ -1717,6 +2063,13 @@ function isSolarMeal(times) {
 }
 
 function normalizeInputs(raw) {
+  const inp = normalizeInputsBase(raw);
+  inp.customDishes = resolveCustomDishes(inp);
+  inp.otherUse = normalizeOtherUse(raw);
+  return inp;
+}
+
+function normalizeInputsBase(raw) {
   const A = ASSUMPTIONS;
   const country = COUNTRY_CURRENCY[raw.country] ? raw.country : "kenya";
   const currency = CURRENCIES.includes(raw.currency) ? raw.currency : COUNTRY_CURRENCY[country];
@@ -1814,8 +2167,73 @@ function evenSplit(n, k) {
   return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 }
 
-function normalizeDishGroup(foodsRaw, timesRaw, percentRaw, needed) {
-  const foods = [...new Set((foodsRaw || []).filter(f => FOOD_ENERGY[f]))];
+// A dish belongs on a list when it is served at that kind of meal (built-in) or the school made it for that list
+function dishInGroup(f, group, customDishes) {
+  if (FOOD_ENERGY[f]) return FOOD_ENERGY[f].groups.includes(group);
+  return customDishes.some(d => d.id === f && d.group === group);
+}
+
+const CUSTOM_FUEL_UNITS = ["firewood", "charcoal", "lpg", "electric"];
+// The school's own dishes: a name, a kind of meal, and either an energy factor or the fuel it takes
+function normalizeCustomDishes(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  return raw.filter(d => d && typeof d.id === "string" && /^custom_\d+$/.test(d.id) && !seen.has(d.id) && seen.add(d.id)).map(d => ({
+    id: d.id,
+    name: String(d.name || "").slice(0, 60),
+    group: d.group === "light" ? "light" : "main",
+    mode: d.mode === "fuel" ? "fuel" : "factor",
+    factor: toNumber(d.factor, null),
+    fuel: CUSTOM_FUEL_UNITS.includes(d.fuel) ? d.fuel : "firewood",
+    amount: toNumber(d.amount, null),
+    per: d.per === "week" ? "week" : "time"
+  }));
+}
+
+// Useful heat (MJ) from an amount of one fuel, with the stove efficiencies used for the school's own fuel
+function usefulHeatMJ(fuel, amount) {
+  const A = ASSUMPTIONS, eff = A.STOVE_EFFICIENCY;
+  const mj = { firewood: A.FIREWOOD_MJ_PER_KG, charcoal: A.CHARCOAL_MJ_PER_KG, lpg: A.LPG_MJ_PER_KG, electric: 3.6 }[fuel];
+  return amount * mj * eff[fuel];
+}
+
+// Energy factor of each own dish. From fuel: firewood (or the same useful heat in another fuel) per
+// person, compared with rice in the cooking test the other factors come from. A weekly amount is
+// shared over the times a week the dish is served.
+function resolveCustomDishes(inp) {
+  const A = ASSUMPTIONS;
+  const refHeatPerPerson = usefulHeatMJ("firewood", A.DISH_REF_FIREWOOD_KG) / A.DISH_REF_PEOPLE;
+  const people = inp.studentCount + inp.staffCount;
+  const diners = people * inp.boardingShare / 100 + people * (1 - inp.boardingShare / 100) * inp.attendanceRate / 100;
+  return inp.customDishes.map(d => {
+    let factor = null, timesPerWeek = null, mjPerPerson = null;
+    if (d.mode === "factor") factor = d.factor > 0 ? d.factor : null;
+    else if (d.amount > 0 && diners > 0) {
+      const needed = mealsPerWeek(inp.meals, d.group, inp.daysPerWeek);
+      const listed = inp[d.group + "Foods"].includes(d.id);
+      timesPerWeek = !listed ? null : inp.dishShareMode === "percent"
+        ? inp[d.group + "FoodPercent"][d.id] / 100 * needed : inp[d.group + "FoodTimes"][d.id];
+      const perTime = d.per === "week" ? (timesPerWeek > 0 ? d.amount / timesPerWeek : null) : d.amount;
+      if (perTime !== null) {
+        mjPerPerson = usefulHeatMJ(d.fuel, perTime) / diners;
+        factor = mjPerPerson / refHeatPerPerson * A.DISH_REF_FACTOR;
+      }
+    }
+    if (factor !== null) factor = clamp(Math.round(factor * 100) / 100, 0.05, 5);
+    return { ...d, factor, timesPerWeek, ok: factor !== null && d.name.trim() !== "" };
+  });
+}
+
+// Energy factor of any dish on the menu; an own dish without a usable value counts as 1.0
+function dishFactor(inp, f) {
+  if (!f) return 1.0;
+  if (FOOD_ENERGY[f]) return FOOD_ENERGY[f].intensity;
+  const d = (inp.customDishes || []).find(x => x.id === f);
+  return d && d.factor > 0 ? d.factor : 1.0;
+}
+
+function normalizeDishGroup(foodsRaw, timesRaw, percentRaw, needed, group, customDishes) {
+  const foods = [...new Set((foodsRaw || []).filter(f => dishInGroup(f, group, customDishes)))];
   const evenTimes = evenSplit(needed, foods.length);
   const evenPercent = evenSplit(100, foods.length);
   const read = (src, f, fallback, max) => {
@@ -1834,9 +2252,11 @@ function normalizeDishes(raw, meals, daysPerWeek) {
   // Older saved inputs had one food list for all meals: it becomes the main-meal list
   const mainFoods = raw.mainFoods || raw.foods;
   const mainTimes = raw.mainFoodTimes || raw.foodTimesPerWeek;
-  const main = normalizeDishGroup(mainFoods, mainTimes, raw.mainFoodPercent, mealsPerWeek(meals, "main", daysPerWeek));
-  const light = normalizeDishGroup(raw.lightFoods, raw.lightFoodTimes, raw.lightFoodPercent, mealsPerWeek(meals, "light", daysPerWeek));
+  const customDishes = normalizeCustomDishes(raw.customDishes);
+  const main = normalizeDishGroup(mainFoods, mainTimes, raw.mainFoodPercent, mealsPerWeek(meals, "main", daysPerWeek), "main", customDishes);
+  const light = normalizeDishGroup(raw.lightFoods, raw.lightFoodTimes, raw.lightFoodPercent, mealsPerWeek(meals, "light", daysPerWeek), "light", customDishes);
   return {
+    customDishes,
     dishShareMode: raw.dishShareMode === "percent" ? "percent" : "times",
     mainFoods: main.foods, mainFoodTimes: main.times, mainFoodPercent: main.percent,
     lightFoods: light.foods, lightFoodTimes: light.times, lightFoodPercent: light.percent,
@@ -1873,8 +2293,8 @@ function groupEnergyMultiplier(inp, group) {
   if (foods.length === 0) return 1.0;
   const values = inp[group + (inp.dishShareMode === "percent" ? "FoodPercent" : "FoodTimes")];
   const total = foods.reduce((s, f) => s + values[f], 0);
-  if (total <= 0) return foods.reduce((s, f) => s + FOOD_ENERGY[f].intensity, 0) / foods.length;
-  return foods.reduce((s, f) => s + FOOD_ENERGY[f].intensity * values[f], 0) / total;
+  if (total <= 0) return foods.reduce((s, f) => s + dishFactor(inp, f), 0) / foods.length;
+  return foods.reduce((s, f) => s + dishFactor(inp, f) * values[f], 0) / total;
 }
 
 // --- Shade: is any of the space shaded, and if so how much is unshaded ---
@@ -1909,6 +2329,14 @@ function normalizeBiomassKg(raw, fuelTypes) {
 // --- Electricity: grid connection, reliability, price, installed solar and batteries ---
 
 const BATTERY_TYPES = ["lead_flooded", "lead_agm", "lifepo4", "li_other", "other", "unknown"];
+// Details SAM needs to model an existing battery (Battery Storage page)
+const BATTERY_VOLTAGES = ["12", "24", "48", "high"];
+const BATTERY_COUPLINGS = ["dc", "ac"];
+// Details SAM needs to model the existing solar system and the grid connection
+const SOLAR_MOUNTINGS = ["roof", "ground"];
+const SOLAR_FACINGS = ["north", "east", "south", "west", "flat"];
+const SOLAR_MODULE_TYPES = ["mono", "poly", "thin"];
+const GRID_EXPORTS = ["net", "no"];
 
 function normalizeElectricity(raw, country, currency) {
   const A = ASSUMPTIONS;
@@ -1936,17 +2364,27 @@ function normalizeElectricity(raw, country, currency) {
     outageHours: gridConnected ? (h => h !== null && h > 0 ? Math.min(24, h) : null)(toNumber(raw.outageHours, null)) : null,
     pricePerKWh: price !== null && price > 0 ? price : defaultPrice, // null = unknown
     priceIsDefault: !(price !== null && price > 0),
+    gridFixedCharge: gridConnected ? optionalNumber(raw.gridFixedCharge) : null, // a month, in the chosen currency
+    gridExport: gridConnected && GRID_EXPORTS.includes(raw.gridExport) ? raw.gridExport : null,
     solarInstalled: solar,
     defaultPricePerKWh: defaultPrice,
     priceSource: def,
     solarKW: hasSolar ? Math.max(0, Math.min(A.MAX_INSTALLED_SOLAR_KW, toNumber(raw.solarKW, 0))) : 0,
-    solarPanels: hasSolar ? optionalNumber(raw.solarPanels) : null,
-    solarPanelArea: hasSolar ? optionalNumber(raw.solarPanelArea) : null,
+    solarInverterKW: hasSolar ? (v => v > 0 ? Math.min(A.MAX_INSTALLED_SOLAR_KW, v) : null)(optionalNumber(raw.solarInverterKW)) : null,
+    solarMounting: hasSolar && SOLAR_MOUNTINGS.includes(raw.solarMounting) ? raw.solarMounting : null,
+    solarTilt: hasSolar ? (v => v !== null && v <= 90 ? v : null)(optionalNumber(raw.solarTilt)) : null,
+    solarFacing: hasSolar && SOLAR_FACINGS.includes(raw.solarFacing) ? raw.solarFacing : null,
+    solarModuleType: hasSolar && SOLAR_MODULE_TYPES.includes(raw.solarModuleType) ? raw.solarModuleType : null,
+    solarYear: hasSolar ? (v => v >= 1990 && v <= 2100 ? Math.round(v) : null)(toNumber(raw.solarYear, null)) : null,
     solarRoofFree: hasSolar ? optionalNumber(raw.solarRoofFree) : null,
     batteryInstalled: battery,
     batteryKWh: battery === "yes" ? Math.max(0, Math.min(A.MAX_INSTALLED_SOLAR_KW, toNumber(raw.batteryKWh, 0))) : 0,
     batteryType: battery === "yes" && BATTERY_TYPES.includes(raw.batteryType) ? raw.batteryType : null,
-    batteryNotes: battery === "yes" && typeof raw.batteryNotes === "string" ? raw.batteryNotes.slice(0, 1000) : "",
+    batteryVoltage: battery === "yes" && BATTERY_VOLTAGES.includes(String(raw.batteryVoltage)) ? String(raw.batteryVoltage) : null,
+    batteryPowerKW: battery === "yes" ? (v => v > 0 ? Math.min(A.MAX_INSTALLED_SOLAR_KW, v) : null)(optionalNumber(raw.batteryPowerKW)) : null,
+    batteryMinSoc: battery === "yes" ? (v => v !== null && v <= 100 ? v : null)(optionalNumber(raw.batteryMinSoc)) : null,
+    batteryCoupling: battery === "yes" && BATTERY_COUPLINGS.includes(raw.batteryCoupling) ? raw.batteryCoupling : null,
+    batteryYear: battery === "yes" ? (v => v >= 1990 && v <= 2100 ? Math.round(v) : null)(toNumber(raw.batteryYear, null)) : null,
     // Diesel generator: monthly fuel spend (required when yes), litres optional. Not part of
     // the cooking baseline; its CO2 is shown on its own when litres are entered.
     generatorInstalled: generator,
@@ -1978,7 +2416,7 @@ function calculateDemand(inp) {
     ? boarders * daysIn(inp.daysPerWeek) + dayEaters * daysIn(dayEaterDays)
     : (boarders * inp.daysPerWeek + dayEaters * dayEaterDays) * inp.schoolWeeks;
 
-  // Each main meal = 50% of the lunch+supper baseline, each light meal = 10%,
+  // Each meal = 50% of the lunch+supper baseline (MAIN/LIGHT_MEAL_SCALE),
   // scaled by the weighted energy factor of the dishes served at that kind of meal
   const mainMult = groupEnergyMultiplier(inp, "main");
   const lightMult = groupEnergyMultiplier(inp, "light");
@@ -1989,7 +2427,7 @@ function calculateDemand(inp) {
 
   const schoolMonths = (inp.weeksFromCalendar ? cal.sessionDays : inp.schoolWeeks * 7) / 30;
   // Heat per person and day: from the school's own fuel when every fuel has an amount,
-  // otherwise the literature baseline (3.0 MJ for lunch + supper). The dish and meal
+  // otherwise the standard value (1.0 MJ for lunch + supper, docs/sources.md). The dish and meal
   // factors only share it out between meals.
   const fuelHeat = usefulHeatFromFuel(inp);
   const dinerDaysPerMonth = schoolMonths > 0 ? dinerDaysPerYear / schoolMonths : 0;
@@ -2138,15 +2576,18 @@ function calculateScheffler(inp, demand, baseline, curr) {
   };
 }
 
-// --- Solution 2: solar PV + induction, covering the chosen share of cooking energy ---
+// --- Solutions 2 and 3: solar PV + induction hobs, or solar PV + built-in e-cookers ---
+// Each covers the chosen share of the cooking energy:
 // coverage 100%: PV + battery, no gas; array sized for the least sunny month.
 // coverage < 100%: PV + battery with LPG for the rest; array sized on the annual average.
+// The panels and battery are sized on the electricity, i.e. the heat ÷ the appliance's efficiency.
 
-function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCoverage) {
+function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCoverage, appliance = "induction") {
   const A = ASSUMPTIONS;
+  const ec = appliance === "ecooker";
   const coverage = coveragePercent / 100;
   const full = coverage >= 1;
-  const kwh = demand.dailyEnergyKWh;
+  const kwh = demand.dailyEnergyKWh / (ec ? A.ECOOKER_EFFICIENCY : A.INDUCTION_POT_EFFICIENCY);
   const sizingIrradiance = full ? inp.irradiance.worst : inp.irradiance.annual;
 
   const pvKW = Math.ceil(kwh * coverage / (sizingIrradiance * A.PV_DERATE));
@@ -2157,11 +2598,17 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
   const pvSpaceAvailable = inp.usableSpace + (inp.electricity.solarRoofFree || 0);
   const pvSpaceShortfall = Math.max(0, pvSpaceRequired - pvSpaceAvailable);
 
-  const inductionBurners = Math.max(A.MIN_INDUCTION_BURNERS,
+  // Hobs: as many as the most demanding meal needs (inductionKitchen), the same rule as the
+  // e-cookers, so the two can be compared; never fewer than the old rule of 2 per 200 diners.
+  const induction = ec ? null : inductionKitchen(inp);
+  const inductionBurners = ec ? 0 : Math.max(A.MIN_INDUCTION_BURNERS, induction.hobs,
     Math.ceil(demand.totalDiners / 200) * A.INDUCTION_BURNERS_PER_200_STUDENTS);
-  // Pots: from the pot list (or the older single answer), see inductionKitchen
-  const needNewCookware = inductionKitchen(inp).needNewPots;
+  // Pots: from the pot list (or the older single answer), see inductionKitchen.
+  // Built-in e-cookers are their own pots.
+  const needNewCookware = ec ? false : induction.needNewPots;
   const cookwareSets = Math.ceil(demand.totalDiners / A.DINERS_PER_COOKWARE_SET);
+  const ecooker = ec ? ecookerKitchen(inp) : null;
+  const ecookerKES = ec ? convertAmount(ecooker.priceUSD * (1 + A.ECOOKER_VAT), "USD", "KES") : 0;
 
   // All component prices in KES, converted once below
   const pvCapexKES = pvKW * A.PV_COST_PER_KW_KES;
@@ -2171,7 +2618,7 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
   const burnersKES = inductionBurners * A.INDUCTION_BURNER_COST_KES;
   const cookwareKES = needNewCookware ? A.INDUCTION_COOKWARE_SET_COST_KES * cookwareSets : 0;
   const inductionKES = burnersKES + cookwareKES;
-  const capex = kesToLocal(pvCapexKES + batteryCapexKES + inverterCapexKES + bosKES + inductionKES, curr);
+  const capex = kesToLocal(pvCapexKES + batteryCapexKES + inverterCapexKES + bosKES + inductionKES + ecookerKES, curr);
 
   // Replacements within the 30-year horizon: battery + inverter at yr 10, 20;
   // burners at yr 6, 12, 18, 24; cookware at yr 15.
@@ -2181,7 +2628,8 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
     countReplacements(A.BATTERY_LIFESPAN_YRS) * batteryCapexKES * A.BATTERY_REPLACEMENT_FACTOR +
     countReplacements(A.INVERTER_LIFESPAN_YRS) * inverterCapexKES * A.INVERTER_REPLACEMENT_FACTOR +
     countReplacements(A.INDUCTION_BURNER_LIFESPAN_YRS) * burnersKES * A.INDUCTION_BURNER_REPLACEMENT_FACTOR +
-    countReplacements(A.INDUCTION_COOKWARE_LIFESPAN_YRS) * cookwareKES * A.COOKWARE_REPLACEMENT_FACTOR,
+    countReplacements(A.INDUCTION_COOKWARE_LIFESPAN_YRS) * cookwareKES * A.COOKWARE_REPLACEMENT_FACTOR +
+    countReplacements(A.ECOOKER_LIFESPAN_YRS) * ecookerKES * A.ECOOKER_REPLACEMENT_FACTOR,
     curr);
 
   const solarFraction = coverage;
@@ -2195,12 +2643,15 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
   });
 
   return {
-    id: "pv",
-    key: "pv_" + coveragePercent, // one PV row per compared coverage
-    variant: full ? "pv_battery" : "pv_lpg", // picks the name, description and tips
+    id: ec ? "pv_ecooker" : "pv",
+    key: (ec ? "pvec_" : "pv_") + coveragePercent, // one PV row per compared coverage
+    // picks the name, description and tips
+    variant: ec ? (full ? "ecooker_battery" : "ecooker_lpg") : (full ? "pv_battery" : "pv_lpg"),
+    appliance,
     coverage: coveragePercent,
     conditional: false, // panels can go on roofs: a shortfall is shown as a note only
-    requiresInduction: true,
+    requiresInduction: !ec,
+    electric: true,
     needNewCookware,
     capex: Math.round(capex),
     costPerMeal: econ.costPerMeal,
@@ -2217,6 +2668,9 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
       inverterKW,
       inductionBurners,
       inductionCapex: Math.round(kesToLocal(inductionKES, curr)),
+      dailyKWh: Math.round(kwh * 10) / 10, // electricity on an average school day
+      ecookers: ecooker && ecooker.sizes.map(s => ({ litres: s.litres, kw: s.kw, count: s.count })),
+      ecookerCapex: Math.round(kesToLocal(ecookerKES, curr)),
       annualBackupFuel: Math.round(econ.annualBackupFuel),
       annualOpex: Math.round(annualOpex)
     }
@@ -2224,13 +2678,14 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
 }
 
 // --- Opportunity cost: what the PV budget could buy instead (only when Scheffler is possible) ---
+// (for both electric solutions: induction hobs and built-in e-cookers)
 
 function addOpportunityCost(solutions, curr) {
   const scheffler = solutions.find(s => s.id === "scheffler_lpg");
   if (!scheffler) return;
   const generalPVCostPerKW = kesToLocal(ASSUMPTIONS.PV_COST_PER_KW_KES * (1 + ASSUMPTIONS.BOS_FRACTION), curr);
   for (const s of solutions) {
-    if (!s.requiresInduction) continue;
+    if (!s.electric) continue;
     const remaining = s.capex - scheffler.capex;
     const altPVSizeKW = remaining > 0 ? Math.floor(remaining / generalPVCostPerKW) : 0;
     const altPVCost = altPVSizeKW * generalPVCostPerKW;
@@ -2333,6 +2788,9 @@ function calculateResults(rawInputs) {
   inp.baseEnergyMJ = demand.baseEnergyMJ; // the kitchen sizing and the hourly load use the same heat
   const kitchen = inductionKitchen(inp);
   const load = hourlyLoad(inp, kitchen);
+  const ecooker = ecookerKitchen(inp);
+  const ecookerLoad = hourlyLoad(inp, ecooker);
+  const other = otherLoad(inp); // the school's other electricity use, when given
 
   const annualFuelCost = inp.monthlyFuelCost * demand.schoolMonths;
   const baseline = {
@@ -2346,7 +2804,9 @@ function calculateResults(rawInputs) {
   const solutions = [];
   if (!ghiKnockout) {
     if (!schefflerKnockout) solutions.push(calculateScheffler(inp, demand, baseline, curr));
-    for (const c of inp.pvCoverages) solutions.push(calculatePV(inp, demand, baseline, curr, c));
+    for (const appliance of ["induction", "ecooker"]) {
+      for (const c of inp.pvCoverages) solutions.push(calculatePV(inp, demand, baseline, curr, c, appliance));
+    }
   }
   solutions.sort((a, b) => a.costPerMeal - b.costPerMeal);
   addOpportunityCost(solutions, curr);
@@ -2377,7 +2837,10 @@ function calculateResults(rawInputs) {
     currency: curr,
     electricity: inp.electricity,
     kitchen, // pots and 8 kW hobs for induction
-    hourly: { annualKWh: Math.round(load.annualKWh), peakKW: Math.round(load.peakKW * 10) / 10, schoolDays: load.schoolDays }
+    ecooker, // built-in e-cookers (pots with their own element)
+    hourly: { annualKWh: Math.round(load.annualKWh), peakKW: Math.round(load.peakKW * 10) / 10, schoolDays: load.schoolDays },
+    otherUse: other && { annualKWh: Math.round(other.annualKWh), peakKW: Math.round(other.peakKW * 10) / 10, source: other.source, detail: other.detail },
+    hourlyEcooker: { annualKWh: Math.round(ecookerLoad.annualKWh), peakKW: Math.round(ecookerLoad.peakKW * 10) / 10, schoolDays: ecookerLoad.schoolDays }
   };
 }
 
@@ -2386,9 +2849,9 @@ function calculateResults(rawInputs) {
 //
 // 1. Pots: induction-compatible litres the school has vs 0.5 L per person at the biggest meal;
 //    the shortfall is bought as 100 L pots.
-// 2. Heat per meal: the school's own fuel (or 3.0 MJ a person-day when amounts are missing),
+// 2. Heat per meal: the school's own fuel (or 1.0 MJ a person-day when amounts are missing),
 //    shared between meals by the meal and dish factors.
-// 3. Hobs: the most demanding meal (most people, most energy-hungry dish of that meal) must be
+// 3. Hobs (induction) or pots with their own element (built-in e-cookers, ecookerKitchen): the most demanding meal (most people, most energy-hungry dish of that meal) must be
 //    cooked within the school's cooking window on 8 kW hobs at 85% efficiency.
 // 4. Year: the national school calendar (country) and the school type decide who eats on which
 //    day; dishes are drawn at random so each week matches how often the school serves them.
@@ -2456,14 +2919,13 @@ function groupOf(m) {
   return MEAL_TIMES[m].main ? "main" : "light";
 }
 // Electricity (kWh) to cook one meal for `diners` people with a dish of this energy intensity
-function mealKWh(inp, m, diners, intensity) {
+// (efficiency: electricity to heat in the food, induction unless given)
+function mealKWh(inp, m, diners, intensity, efficiency = ASSUMPTIONS.INDUCTION_POT_EFFICIENCY) {
   const A = ASSUMPTIONS;
   const base = inp.baseEnergyMJ > 0 ? inp.baseEnergyMJ : A.USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ;
-  return diners * base * mealScale(m) * intensity / 3.6 / A.INDUCTION_POT_EFFICIENCY;
+  return diners * base * mealScale(m) * intensity / 3.6 / efficiency;
 }
-function dishIntensity(dish) {
-  return dish && FOOD_ENERGY[dish] ? FOOD_ENERGY[dish].intensity : 1.0;
-}
+
 
 // Who eats: boarders every day in session, day students on weekdays in session
 function eaters(inp) {
@@ -2501,7 +2963,7 @@ function inductionKitchen(inp) {
   let hobs = inp.meals.length > 0 ? 1 : 0, demandingMeal = null;
   for (const m of inp.meals) {
     const foods = inp[groupOf(m) + "Foods"];
-    const worst = foods.length ? Math.max(...foods.map(dishIntensity)) : 1.0;
+    const worst = foods.length ? Math.max(...foods.map(f => dishFactor(inp, f))) : 1.0;
     const kwh = mealKWh(inp, m, diners, worst);
     const t = inp.mealTimes[m];
     const hours = t.end - t.start;
@@ -2518,8 +2980,54 @@ function inductionKitchen(inp) {
     extraPotsForVolume: Math.ceil(Math.max(0, litresNeeded - compatibleLitres) / A.NEW_POT_LITRES),
     newPotLitres: A.NEW_POT_LITRES,
     hobs, hobKW: A.INDUCTION_HOB_KW, peakKW: hobs * A.INDUCTION_HOB_KW,
+    appliance: "induction",
+    powerKW: hobs * A.INDUCTION_HOB_KW, // drawn while cooking
+    efficiency: A.INDUCTION_POT_EFFICIENCY,
     demandingMeal, meals,
     needNewPots: extraPots > 0
+  };
+}
+
+// Built-in e-cookers (the pot has its own element, no separate pots needed):
+// enough pot volume for the biggest meal (0.8 L a person), 200 L pots plus one 100 L pot for a
+// small remainder, and enough of them to cook the most demanding meal within its window at the
+// pots' average draw (49% of the rated 9 kW while the thermostat cycles).
+function ecookerKitchen(inp) {
+  const A = ASSUMPTIONS;
+  const [big, small] = A.ECOOKER_SIZES;
+  const diners = Math.round(eaters(inp).weekday);
+  const litresNeeded = Math.ceil(diners * A.ECOOKER_LITRES_PER_DINER);
+  let nBig = Math.floor(litresNeeded / big.litres), nSmall = 0;
+  const rest = litresNeeded - nBig * big.litres;
+  if (rest > small.litres) nBig++;
+  else if (rest > 0) nSmall = 1;
+  if (nBig + nSmall === 0 && inp.meals.length > 0) nSmall = 1;
+  const avgKW = () => (nBig * big.kw + nSmall * small.kw) * A.ECOOKER_AVG_POWER_SHARE;
+
+  const meals = {};
+  let demandingMeal = null, need = 0;
+  for (const m of inp.meals) {
+    const foods = inp[groupOf(m) + "Foods"];
+    const worst = foods.length ? Math.max(...foods.map(f => dishFactor(inp, f))) : 1.0;
+    const kwh = mealKWh(inp, m, diners, worst, A.ECOOKER_EFFICIENCY);
+    const t = inp.mealTimes[m];
+    const hours = t.end - t.start;
+    meals[m] = { kwh, start: t.start, end: t.end, hours, kw: kwh / hours };
+    if (meals[m].kw > need) { need = meals[m].kw; demandingMeal = m; }
+  }
+  const forVolume = nBig + nSmall;
+  while (avgKW() < need - 1e-9) nBig++; // more 200 L pots when the window is too short
+  const count = nBig + nSmall;
+  const sizes = [{ ...big, count: nBig }, { ...small, count: nSmall }].filter(s => s.count > 0);
+  return {
+    appliance: "ecooker",
+    diners, litresNeeded, count, forVolume, sizes,
+    litres: nBig * big.litres + nSmall * small.litres,
+    priceUSD: nBig * big.priceUSD + nSmall * small.priceUSD, // without VAT
+    peakKW: nBig * big.kw + nSmall * small.kw, // all elements on at once
+    powerKW: avgKW(),
+    efficiency: A.ECOOKER_EFFICIENCY,
+    demandingMeal, meals
   };
 }
 
@@ -2564,15 +3072,16 @@ function hourlyLoad(inp, kitchen, seed = 1) {
   const days = schoolDays(inp.country);
   const e = eaters(inp);
   const menu = yearMenu(inp, days, seed);
-  const power = kitchen.hobs * A.INDUCTION_HOB_KW;
+  const power = kitchen.powerKW;
+  const efficiency = kitchen.efficiency;
   for (let i = 0; i < 365; i++) {
     if (!days[i]) continue;
     const diners = isWeekday(i) ? e.weekday : e.weekend;
     if (diners <= 0) continue;
     for (const m of inp.meals) {
       const dish = menu[i + "|" + m] || null;
-      const kwh = mealKWh(inp, m, diners, dishIntensity(dish));
-      // Full hob power, finishing at the end of the cooking window
+      const kwh = mealKWh(inp, m, diners, dishFactor(inp, dish), efficiency);
+      // Full hob power (e-cookers: their average draw), finishing at the end of the cooking window
       const end = inp.mealTimes[m].end;
       const start = end - kwh / power;
       for (let h = Math.floor(start); h < Math.ceil(end); h++) {
@@ -2607,6 +3116,110 @@ function mealPlanCSV(load) {
   return lines.join("\n") + "\n";
 }
 
+// --- The school's other electricity use (not cooking), for SAM ---
+// Three ways: a file of hourly kW, a list of appliances, or the monthly grid bill and generator diesel.
+
+const OTHER_USE_WHEN = ["day", "evening", "night", "allday"];
+
+// A text file with one kW value per line: 8,760 hours from 1 January 00:00, or 24 hours of a
+// typical school day. Commas, semicolons or tabs between columns: the last number on a line counts.
+function parseLoadFile(text) {
+  const values = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const semi = /[;\t]/.test(line);
+    const cells = line.split(semi ? /[;\t]/ : /,/).map(c => c.trim()).filter(Boolean);
+    if (cells.length === 0) continue;
+    const v = Number((semi ? cells[cells.length - 1].replace(",", ".") : cells[cells.length - 1]));
+    if (!isFinite(v)) {
+      if (values.length === 0) continue; // a heading
+      return { error: "notNumber", line: values.length + 1 };
+    }
+    if (v < 0) return { error: "negative", line: values.length + 1 };
+    values.push(v);
+  }
+  if (values.length !== HOURS_PER_YEAR && values.length !== 24) return { error: "count", count: values.length };
+  return { values };
+}
+
+function normalizeOtherUse(raw) {
+  const mode = raw.otherUseMode === "file" || raw.otherUseMode === "estimate" ? raw.otherUseMode : null;
+  const num = v => { const n = toNumber(v, null); return n !== null && n >= 0 ? n : null; };
+  const file = raw.otherUseFile && Array.isArray(raw.otherUseFile.values) &&
+    (raw.otherUseFile.values.length === HOURS_PER_YEAR || raw.otherUseFile.values.length === 24)
+    ? { name: String(raw.otherUseFile.name || ""), values: raw.otherUseFile.values.map(v => Math.max(0, Number(v) || 0)) } : null;
+  const appliances = (Array.isArray(raw.otherAppliances) ? raw.otherAppliances : []).map(a => ({
+    id: String(a && a.id || ""),
+    name: String(a && a.name || ""),
+    count: num(a && a.count) || 0,
+    watts: num(a && a.watts) || 0,
+    hours: Math.min(24, num(a && a.hours) || 0),
+    when: OTHER_USE_WHEN.includes(a && a.when) ? a.when : "day"
+  }));
+  return { mode, file, gridKWhMonth: num(raw.otherGridKWh), appliances };
+}
+
+// Hours of a window, e.g. [22, 30] = 22:00 to 06:00
+function windowHours(w) {
+  const out = [];
+  for (let h = w[0]; h < w[1]; h++) out.push(h % 24);
+  return out;
+}
+
+// 8,760 kW values, or null when the school gave nothing usable
+function otherLoad(inp) {
+  const A = ASSUMPTIONS, o = inp.otherUse;
+  if (!o || !o.mode) return null;
+  const days = schoolDays(inp.country);
+  const activeDay = i => days[i] && (inp.schoolType !== "day" || isWeekday(i));
+  const kw = new Array(HOURS_PER_YEAR).fill(0);
+  let source = null, detail = null;
+  if (o.mode === "file" && o.file) {
+    source = "file";
+    if (o.file.values.length === HOURS_PER_YEAR) {
+      o.file.values.forEach((v, i) => { kw[i] = v; });
+    } else {
+      const low = Math.min(...o.file.values);
+      for (let i = 0; i < 365; i++) for (let h = 0; h < 24; h++) kw[i * 24 + h] = activeDay(i) ? o.file.values[h] : low;
+    }
+  } else if (o.mode === "estimate" && o.appliances.some(a => a.count > 0 && a.watts > 0 && a.hours > 0)) {
+    source = "appliances";
+    const windows = { day: A.OTHER_USE_DAY_HOURS, evening: A.OTHER_USE_EVENING_HOURS, night: A.OTHER_USE_NIGHT_HOURS, allday: [0, 24] };
+    for (const a of o.appliances) {
+      if (!(a.count > 0 && a.watts > 0 && a.hours > 0)) continue;
+      const hrs = windowHours(windows[a.when]);
+      const avgKW = a.count * a.watts / 1000 * Math.min(a.hours, hrs.length) / hrs.length;
+      for (let i = 0; i < 365; i++) {
+        if (a.when !== "allday" && !activeDay(i)) continue;
+        for (const h of hrs) kw[i * 24 + h] += avgKW;
+      }
+    }
+  } else if (o.mode === "estimate") {
+    const e = inp.electricity;
+    const gridKWh = e.gridConnected === "yes" ? o.gridKWhMonth || 0 : 0;
+    const genKWh = e.generatorInstalled === "yes" && e.generatorLitres > 0 ? e.generatorLitres * A.GENERATOR_KWH_PER_L : 0;
+    const month = gridKWh + genKWh;
+    if (!(month > 0)) return null;
+    source = "bills";
+    detail = { gridKWhMonth: gridKWh, generatorKWhMonth: Math.round(genKWh), generatorLitres: e.generatorLitres || 0 };
+    const active = windowHours(A.OTHER_USE_DAY_HOURS).concat(inp.schoolType === "day" ? [] : windowHours(A.OTHER_USE_EVENING_HOURS));
+    let first = 0;
+    for (const n of [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]) {
+      const dayIdx = Array.from({ length: n }, (_, k) => first + k);
+      const school = dayIdx.filter(activeDay);
+      const activeShare = school.length > 0 ? 1 - A.OTHER_USE_BASE_SHARE : 0;
+      const base = month * (1 - activeShare) / (n * 24);
+      const busy = school.length > 0 ? month * activeShare / (school.length * active.length) : 0;
+      for (const i of dayIdx) for (let h = 0; h < 24; h++) kw[i * 24 + h] = base;
+      for (const i of school) for (const h of active) kw[i * 24 + h] += busy;
+      first += n;
+    }
+  }
+  if (!source) return null;
+  const annualKWh = kw.reduce((s, v) => s + v, 0);
+  return { kw, annualKWh, peakKW: Math.max(...kw), source, detail };
+}
+
 // ---- src/engine/recommendation.js ----
 // ============================================================
 // RECOMMENDATION TEXT — turns results into a short paragraph.
@@ -2620,8 +3233,8 @@ function formatAmount(amount, curr) {
 
 // Display name of a solution: the PV option's name depends on its coverage
 function solutionName(s, lang) {
-  if (s.id !== "pv") return t("solName_" + s.id, lang);
-  return s.variant === "pv_battery" ? t("solName_pv_battery", lang) : t("solName_pv_lpg", lang, s.coverage);
+  if (s.id !== "pv" && s.id !== "pv_ecooker") return t("solName_" + s.id, lang);
+  return t("solName_" + s.variant, lang, s.coverage);
 }
 
 function solutionDesc(s, lang) {
@@ -2672,7 +3285,7 @@ function generateRecommendation(results, lang) {
     if (d.spaceShortfall > 0) parts.push(" ", t("recSpaceShortfall", lang, d.spaceShortfall));
     if (hasUnmetElecNeeds) parts.push(" ", t("recSchefflerElec", lang));
   } else {
-    const full = best.variant === "pv_battery";
+    const full = best.coverage >= 100;
     parts.push(t(full ? "recPvBatteryLife" : "recPvLife", lang), " ");
     parts.push(t(full ? "recPvBatterySize" : "recPvLpgSize", lang, d.pvSizeKW, d.batteryKWh, best.coverage));
     if (hasUnmetElecNeeds) parts.push(" ", t("recPvElec", lang));
@@ -2691,8 +3304,10 @@ function formatPayback(years, lang) {
 // ---------- COOKING TIPS ----------
 const COOKING_TIPS = {
   scheffler_lpg: ["Pre-soak beans and lentils overnight to reduce daytime cooking time.", "Schedule high-energy foods (ugali, beans) for 10am–2pm when solar output is highest.", "Use LPG backup for breakfast and any cooking that runs past 4pm.", "A trained operator is required — budget for initial training and annual refresher.", "Hot water storage can absorb excess solar energy for cleaning and next-day cooking."],
-  pv_battery: ["Induction cookers ONLY work with magnetic cookware — stainless steel or cast iron with flat bottoms. Test with a magnet: if it sticks, the pot works.", "Use flat-bottomed induction-compatible cookware for best efficiency. Round-bottomed pots lose contact with the cooktop.", "Battery storage means cooking can happen at any time, but avoid running multiple high-draw burners simultaneously.", "Check battery charge level each morning — if below 30%, prioritise the most critical meal.", "LFP batteries need replacement around year 10 — plan for this cost. Inverters also need replacement at year 10.", "Keep induction cooktop surfaces clean — food residue reduces efficiency and can damage the glass."],
-  pv_lpg: ["Induction cookers ONLY work with magnetic cookware — stainless steel or cast iron with flat bottoms. Your existing aluminum pots will NOT work.", "Think of LPG as insurance, not the primary fuel — aim to use solar for 50–65% of cooking.", "Schedule the most energy-intensive cooking (ugali, beans) during peak sun hours when PV output is highest.", "Track monthly LPG use after installation to verify solar fraction is as expected.", "Use flat-bottomed induction-compatible cookware for best efficiency with electric cooking.", "When switching between induction and LPG backup, food may need to be transferred to compatible pots — plan kitchen workflow accordingly."]
+  pv_battery: ["Induction cookers ONLY work with magnetic cookware — stainless steel or cast iron with flat bottoms. Test with a magnet: if it sticks, the pot works.", "Use flat-bottomed induction-compatible cookware for best efficiency. Round-bottomed pots lose contact with the cooktop.", "Battery storage means cooking can happen at any time, but avoid running multiple high-draw burners simultaneously.", "Check battery charge level each morning — if below 30%, prioritise the most critical meal.", "LFP batteries and inverters need replacing around year 15; plan for this cost.", "Keep induction cooktop surfaces clean — food residue reduces efficiency and can damage the glass."],
+  pv_lpg: ["Induction cookers ONLY work with magnetic cookware — stainless steel or cast iron with flat bottoms. Your existing aluminum pots will NOT work.", "Think of LPG as insurance, not the primary fuel — aim to use solar for 50–65% of cooking.", "Schedule the most energy-intensive cooking (ugali, beans) during peak sun hours when PV output is highest.", "Track monthly LPG use after installation to verify solar fraction is as expected.", "Use flat-bottomed induction-compatible cookware for best efficiency with electric cooking.", "When switching between induction and LPG backup, food may need to be transferred to compatible pots — plan kitchen workflow accordingly."],
+  ecooker_battery: ["The pots have their own heating element: any kitchen staff can use them, and no special pots are needed.", "Keep the lid on and let the thermostat do the work: the insulated pot keeps food hot and saves electricity.", "Spread the cooking over the day when the sun is strong, so the battery is full for supper and breakfast.", "Check the battery charge each morning: if it is below 30%, cook the most important meal first.", "Clean the inside of the pot after each meal and check the cable and plug: the elements and thermostats are the parts that wear.", "The battery and inverter need replacing around year 15; plan for this cost."],
+  ecooker_lpg: ["The pots have their own heating element: any kitchen staff can use them, and no special pots are needed.", "Think of LPG as insurance, not the primary fuel: cook with the e-cookers whenever the battery has charge.", "Cook the most energy-hungry dishes (ugali, beans) in the middle of the day when the panels give the most.", "Keep the lid on and let the thermostat do the work: the insulated pot keeps food hot and saves electricity.", "Track monthly LPG use after installation to see that the solar share is as expected."]
 };
 
 // ---- src/export.js ----
@@ -3896,6 +4511,99 @@ const FOOD_KEYS = {
   cassava: "foodCassava",
   potatoes: "foodPotatoes"
 };
+// The name of a dish on the menu: a built-in dish, or one the school added
+function dishName(inp, f, lang) {
+  if (FOOD_KEYS[f]) return t(FOOD_KEYS[f], lang);
+  const d = (inp.customDishes || []).find(x => x.id === f);
+  return d && d.name.trim() ? d.name.trim() : t("customDishDefaultName", lang);
+}
+const factorCategory = x => x >= 1.0 ? "high" : x >= 0.6 ? "medium" : "low";
+const CUSTOM_FUEL_UNIT = { firewood: "kg", charcoal: "kg", lpg: "kg", electric: "kWh" };
+const CUSTOM_FUEL_KEY = { firewood: "fuelFirewood", charcoal: "fuelCharcoal", lpg: "fuelLPG", electric: "fuelElectric" };
+// One dish the school made itself: name, and its energy as a factor or as the fuel it takes
+function CustomDishCard({
+  d,
+  inp,
+  data,
+  onChange,
+  onRemove,
+  lang
+}) {
+  const ref = ASSUMPTIONS.USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ * ASSUMPTIONS.MAIN_MEAL_SCALE;
+  const set = patch => onChange({
+    customDishes: (data.customDishes || []).map(x => x.id === d.id ? { ...x, ...patch } : x)
+  });
+  const raw = (data.customDishes || []).find(x => x.id === d.id) || {};
+  const fmt = (v, n = 2) => Number(v).toLocaleString("en-US", { maximumFractionDigits: n });
+  const others = Object.entries(FOOD_ENERGY).filter(([, f]) => f.groups.includes(d.group)).sort((a, b) => b[1].intensity - a[1].intensity);
+  const row = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 };
+  let result;
+  if (d.factor > 0) {
+    result = h("span", { style: { color: colors.success, fontWeight: 600 } }, "✓ ", t("customResult", lang, fmt(d.factor), fmt(d.factor * ref, 1)));
+  } else if (d.mode === "fuel" && d.amount > 0 && d.per === "week" && !(d.timesPerWeek > 0)) {
+    result = t("customNeedTimes", lang);
+  } else if (d.mode === "fuel" && d.amount > 0) {
+    result = t("customNeedStudents", lang);
+  } else {
+    result = t(d.mode === "fuel" ? "customNeedFuel" : "customNeedFactor", lang);
+  }
+  return h("div", {
+    "data-testid": "custom-" + d.id,
+    style: { marginTop: 12, padding: 12, borderRadius: 8, border: `1px solid ${colors.border}`, background: colors.bg || "#fafafa" }
+  }, h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
+    h("strong", { style: { fontSize: 14 } }, t("customDishTitle", lang)),
+    h("button", {
+      type: "button",
+      "data-testid": "remove-" + d.id,
+      onClick: onRemove,
+      style: { background: "none", border: "none", color: colors.danger, textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit", fontSize: 13 }
+    }, t("customRemove", lang))),
+  h("div", { style: row }, h(Input, {
+    type: "text",
+    value: raw.name || "",
+    placeholder: t("customNamePh", lang),
+    onChange: v => set({ name: v }),
+    "aria-label": t("customName", lang),
+    "data-testid": "custom-name-" + d.id,
+    style: { flex: "1 1 200px" }
+  }), h(Select, {
+    value: d.mode,
+    label: t("customHow", lang),
+    onChange: v => set({ mode: v }),
+    style: { flex: "1 1 200px", width: "auto" },
+    options: [{ value: "factor", label: t("customModeFactor", lang) }, { value: "fuel", label: t("customModeFuel", lang) }]
+  })),
+  d.mode === "factor" ? h("div", null, h("div", { style: row }, h("span", { style: { fontSize: 14 } }, t("customFactorLabel", lang)), h(Input, {
+    value: raw.factor ?? "",
+    onChange: v => set({ factor: v }),
+    step: "0.01",
+    "aria-label": t("customFactorLabel", lang),
+    "data-testid": "custom-factor-" + d.id,
+    style: { width: 100 }
+  })), h("div", { style: SUBTEXT }, t("customFactorHelp", lang, fmt(ref, 1)), " ", t("customRefTitle", lang), " ",
+    others.map(([k, f]) => `${t(FOOD_KEYS[k], lang).replace(/ \(.*\)$/, "")} ${fmt(f.intensity)}`).join(", "), "."))
+  : h("div", null, h("div", { style: row }, h(Input, {
+    value: raw.amount ?? "",
+    onChange: v => set({ amount: v }),
+    step: "0.1",
+    "aria-label": t("customAmount", lang),
+    "data-testid": "custom-amount-" + d.id,
+    style: { width: 100 }
+  }), h(Select, {
+    value: d.fuel,
+    label: t("customFuel", lang),
+    onChange: v => set({ fuel: v }),
+    style: { flex: "1 1 160px", width: "auto" },
+    options: Object.keys(CUSTOM_FUEL_UNIT).map(f => ({ value: f, label: `${CUSTOM_FUEL_UNIT[f]} ${t(CUSTOM_FUEL_KEY[f], lang).toLowerCase()}` }))
+  }), h(Select, {
+    value: d.per,
+    label: t("customPer", lang),
+    onChange: v => set({ per: v }),
+    style: { flex: "1 1 160px", width: "auto" },
+    options: [{ value: "time", label: t("customPerTime", lang) }, { value: "week", label: t("customPerWeek", lang) }]
+  })), h("div", { style: SUBTEXT }, t("customFuelHelp", lang))),
+  h("div", { "data-testid": "custom-result-" + d.id, style: { fontSize: 13, marginTop: 6 } }, result));
+}
 function FoodTag({
   category,
   lang
@@ -3929,16 +4637,30 @@ function DishGroup({
   const values = percent ? inp[pctKey] : inp[timesKey];
   const target = percent ? 100 : needed;
   const total = foods.reduce((s, f) => s + values[f], 0);
-  const toggleFood = f => {
-    const next = foods.includes(f) ? foods.filter(x => x !== f) : [...foods, f];
-    // A new set of dishes starts from an even split, so the totals always match
+  const customs = inp.customDishes.filter(d => d.group === group);
+  // A new set of dishes starts from an even split, so the totals always match
+  const listPatch = next => {
     const times = evenSplit(needed, next.length), pct = evenSplit(100, next.length);
-    onChange({
+    return {
       [foodsKey]: next,
       [timesKey]: Object.fromEntries(next.map((x, i) => [x, times[i]])),
       [pctKey]: Object.fromEntries(next.map((x, i) => [x, pct[i]]))
+    };
+  };
+  const toggleFood = f => onChange(listPatch(foods.includes(f) ? foods.filter(x => x !== f) : [...foods, f]));
+  const rawCustoms = data.customDishes || [];
+  const addCustom = () => {
+    const n = rawCustoms.reduce((m, d) => Math.max(m, Number(String(d.id).replace("custom_", "")) || 0), 0) + 1;
+    const id = "custom_" + n;
+    onChange({
+      customDishes: [...rawCustoms, { id, name: "", group, mode: "factor", factor: "", fuel: "firewood", amount: "", per: "time" }],
+      ...listPatch([...foods, id])
     });
   };
+  const removeCustom = id => onChange({
+    customDishes: rawCustoms.filter(d => d.id !== id),
+    ...listPatch(foods.filter(x => x !== id))
+  });
   const setValue = (f, v) => onChange({
     [percent ? pctKey : timesKey]: {
       ...values,
@@ -3947,7 +4669,7 @@ function DishGroup({
   });
   const btn = (f, d, text, aria) => h("button", {
     type: "button",
-    "aria-label": `${t(FOOD_KEYS[f], lang)}: ${aria}`,
+    "aria-label": `${dishName(inp, f, lang)}: ${aria}`,
     onClick: () => setValue(f, values[f] + d),
     style: {
       width: 32,
@@ -3972,7 +4694,7 @@ function DishGroup({
       gridTemplateColumns: mobile ? "1fr" : "1fr 1fr",
       gap: 0
     }
-  }, Object.entries(FOOD_ENERGY).map(([key, f]) => h(Checkbox, {
+  }, Object.entries(FOOD_ENERGY).filter(([, f]) => f.groups.includes(group)).map(([key, f]) => h(Checkbox, {
     key: key,
     checked: foods.includes(key),
     onChange: () => toggleFood(key),
@@ -3980,13 +4702,34 @@ function DishGroup({
       category: f.category,
       lang: lang
     }))
-  }))), foods.length === 1 && h("div", {
+  })), customs.map(d => h(Checkbox, {
+    key: d.id,
+    checked: foods.includes(d.id),
+    onChange: () => toggleFood(d.id),
+    label: h("span", null, dishName(inp, d.id, lang), " ", d.factor > 0 && h(FoodTag, {
+      category: factorCategory(d.factor),
+      lang: lang
+    }))
+  }))), customs.map(d => h(CustomDishCard, {
+    key: d.id,
+    d: d,
+    inp: inp,
+    data: data,
+    onChange: onChange,
+    onRemove: () => removeCustom(d.id),
+    lang: lang
+  })), h("button", {
+    type: "button",
+    "data-testid": "add-dish-" + group,
+    onClick: addCustom,
+    style: { background: "none", border: "none", color: colors.primary, textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit", fontSize: 14, marginTop: 10 }
+  }, "+ ", t("customAdd", lang)), foods.length === 1 && h("div", {
     style: {
       fontSize: 13,
       color: colors.textSecondary,
       marginTop: 8
     }
-  }, t(FOOD_KEYS[foods[0]], lang), ": ", percent ? t("dishOnePercent", lang) : t("dishOneDish", lang, needed)), foods.length >= 2 && h("div", {
+  }, dishName(inp, foods[0], lang), ": ", percent ? t("dishOnePercent", lang) : t("dishOneDish", lang, needed)), foods.length >= 2 && h("div", {
     style: {
       marginTop: 12,
       borderTop: `1px solid ${colors.border}`
@@ -4003,7 +4746,7 @@ function DishGroup({
       borderBottom: `1px solid ${colors.border}`,
       fontSize: 14
     }
-  }, h("span", null, t(FOOD_KEYS[f], lang)), percent ? h("span", {
+  }, h("span", null, dishName(inp, f, lang)), percent ? h("span", {
     style: {
       display: "flex",
       alignItems: "center",
@@ -4014,7 +4757,7 @@ function DishGroup({
     onChange: v => setValue(f, v),
     min: 0,
     max: 100,
-    "aria-label": `${t(FOOD_KEYS[f], lang)} %`,
+    "aria-label": `${dishName(inp, f, lang)} %`,
     style: {
       width: 80,
       padding: "6px 8px",
@@ -4062,7 +4805,8 @@ function StepMenu({
     const name = t(g === "main" ? "groupMainShort" : "groupLightShort", lang);
     if (!c.hasFoods) return t("dishMissing", lang, name);
     return c.unit === "percent" ? t("dishMismatchPercent", lang, name, c.total) : t("dishMismatchTimes", lang, name, c.total, c.needed);
-  });
+  }).concat(inp.customDishes.filter(d => !d.ok && groups.includes(d.group) && inp[d.group + "Foods"].includes(d.id))
+    .map(d => t("customIncomplete", lang, dishName(inp, d.id, lang))));
   const mainFoods = inp.mainFoods;
   // The meal choice (previous step) may have changed the number of meals a week:
   // then the stored counts no longer fit, so start again from an even split
@@ -4207,6 +4951,28 @@ const SUBTEXT = {
   margin: "4px 0 8px"
 };
 const hasValue = v => v !== "" && v !== null && v !== undefined;
+// An optional drop-down with a label, "Choose (optional)" first
+function SelectField({
+  label,
+  sub,
+  value,
+  onChange,
+  options,
+  lang
+}) {
+  return h("div", {
+    style: FIELD
+  }, h(Label, {
+    optional: true,
+    lang: lang,
+    sub: sub
+  }, label), h(Select, {
+    value: value || "",
+    label: label,
+    onChange: onChange,
+    options: [{ value: "", label: t("batteryTypeChoose", lang) }, ...options]
+  }));
+}
 function NumberField({
   label,
   sub,
@@ -4440,7 +5206,26 @@ function StepElectricity({
   }, "⚠️ ", t("priceOutdated", lang, def.date))), h(FxNote, {
     data: data,
     lang: lang
-  })))), !quick && h(Card, null, h(Label, {
+  })), h(NumberField, {
+    label: t("gridFixedCharge", lang, code),
+    sub: t("gridFixedChargeSub", lang),
+    value: data.gridFixedCharge,
+    onChange: v => onChange({
+      gridFixedCharge: v
+    }),
+    optional: true,
+    testId: "grid-fixed",
+    lang: lang
+  }), h(SelectField, {
+    label: t("gridExport", lang),
+    sub: t("gridExportSub", lang),
+    value: data.gridExport,
+    onChange: v => onChange({
+      gridExport: v
+    }),
+    options: [{ value: "net", label: t("gridExport_net", lang) }, { value: "no", label: t("gridExport_no", lang) }],
+    lang: lang
+  }))), !quick && h(Card, null, h(Label, {
     optional: true,
     lang: lang
   }, t("solarInstalledQ", lang)), h(YesNo, {
@@ -4461,20 +5246,61 @@ function StepElectricity({
     testId: "solar-kw",
     lang: lang
   }), h(NumberField, {
-    label: t("solarPanels", lang),
-    value: data.solarPanels,
+    label: t("solarInverterKW", lang),
+    sub: t("solarInverterKWSub", lang),
+    value: data.solarInverterKW,
     onChange: v => onChange({
-      solarPanels: v
+      solarInverterKW: v
     }),
     optional: true,
+    testId: "solar-inverter",
+    lang: lang
+  }), h(SelectField, {
+    label: t("solarModuleType", lang),
+    sub: t("solarModuleTypeSub", lang),
+    value: data.solarModuleType,
+    onChange: v => onChange({
+      solarModuleType: v
+    }),
+    options: ["mono", "poly", "thin"].map(v => ({ value: v, label: t("solarModule_" + v, lang) })),
+    lang: lang
+  }), h(SelectField, {
+    label: t("solarMounting", lang),
+    value: data.solarMounting,
+    onChange: v => onChange({
+      solarMounting: v
+    }),
+    options: ["roof", "ground"].map(v => ({ value: v, label: t("solarMounting_" + v, lang) })),
+    lang: lang
+  }), h(SelectField, {
+    label: t("solarFacing", lang),
+    sub: t("solarFacingSub", lang),
+    value: data.solarFacing,
+    onChange: v => onChange({
+      solarFacing: v
+    }),
+    options: ["north", "east", "south", "west", "flat"].map(v => ({ value: v, label: t("solarFacing_" + v, lang) })),
     lang: lang
   }), h(NumberField, {
-    label: t("solarPanelArea", lang),
-    value: data.solarPanelArea,
+    label: t("solarTilt", lang),
+    sub: t("solarTiltSub", lang),
+    value: data.solarTilt,
     onChange: v => onChange({
-      solarPanelArea: v
+      solarTilt: v
     }),
     optional: true,
+    max: 90,
+    testId: "solar-tilt",
+    lang: lang
+  }), h(NumberField, {
+    label: t("solarYear", lang),
+    sub: t("solarYearSub", lang),
+    value: data.solarYear,
+    onChange: v => onChange({
+      solarYear: v
+    }),
+    optional: true,
+    testId: "solar-year",
     lang: lang
   }), h(NumberField, {
     label: t("solarRoofFree", lang),
@@ -4526,26 +5352,59 @@ function StepElectricity({
     style: FIELD
   }, h(Label, {
     optional: true,
-    lang: lang
-  }, t("batteryNotes", lang)), h("textarea", {
-    value: data.batteryNotes || "",
-    onChange: e => onChange({
-      batteryNotes: e.target.value
+    lang: lang,
+    sub: t("batteryVoltageSub", lang)
+  }, t("batteryVoltage", lang)), h(Select, {
+    value: data.batteryVoltage || "",
+    label: t("batteryVoltage", lang),
+    onChange: v => onChange({
+      batteryVoltage: v
     }),
-    placeholder: t("batteryNotesPh", lang),
-    "aria-label": t("batteryNotes", lang),
-    rows: 3,
-    maxLength: 1000,
-    style: {
-      width: "100%",
-      padding: "10px 12px",
-      borderRadius: 8,
-      border: `1px solid ${colors.border}`,
-      fontSize: 15,
-      fontFamily: "inherit",
-      boxSizing: "border-box"
-    }
-  })))), !quick && h(Card, null, h(Label, {
+    options: [{ value: "", label: t("batteryTypeChoose", lang) }, ...["12", "24", "48"].map(v => ({ value: v, label: v + " V" })), { value: "high", label: t("batteryVoltageHigh", lang) }]
+  })), h(NumberField, {
+    label: t("batteryPowerKW", lang),
+    sub: t("batteryPowerKWSub", lang),
+    value: data.batteryPowerKW,
+    onChange: v => onChange({
+      batteryPowerKW: v
+    }),
+    optional: true,
+    testId: "battery-power",
+    lang: lang
+  }), h(NumberField, {
+    label: t("batteryMinSoc", lang),
+    sub: t("batteryMinSocSub", lang),
+    value: data.batteryMinSoc,
+    onChange: v => onChange({
+      batteryMinSoc: v
+    }),
+    optional: true,
+    max: 100,
+    testId: "battery-min-soc",
+    lang: lang
+  }), h("div", {
+    style: FIELD
+  }, h(Label, {
+    optional: true,
+    lang: lang
+  }, t("batteryCoupling", lang)), h(Select, {
+    value: data.batteryCoupling || "",
+    label: t("batteryCoupling", lang),
+    onChange: v => onChange({
+      batteryCoupling: v
+    }),
+    options: [{ value: "", label: t("batteryTypeChoose", lang) }, { value: "dc", label: t("batteryCoupling_dc", lang) }, { value: "ac", label: t("batteryCoupling_ac", lang) }]
+  })), h(NumberField, {
+    label: t("batteryYear", lang),
+    sub: t("batteryYearSub", lang),
+    value: data.batteryYear,
+    onChange: v => onChange({
+      batteryYear: v
+    }),
+    optional: true,
+    testId: "battery-year",
+    lang: lang
+  }))), !quick && h(Card, null, h(Label, {
     optional: true,
     lang: lang
   }, t("generatorQ", lang)), h(YesNo, {
@@ -4592,12 +5451,123 @@ function StepElectricity({
   }), Number(data.generatorFuelCost) > 0 && Number(data.generatorLitres) > 0 && h("div", {
     "data-testid": "generator-per-litre",
     style: SUBTEXT
-  }, t("perLitre", lang, `${code} ${(Math.round(Number(data.generatorFuelCost) / Number(data.generatorLitres) * 100) / 100).toLocaleString("en-US")}`)))), null, h(NavButtons, {
+  }, t("perLitre", lang, `${code} ${(Math.round(Number(data.generatorFuelCost) / Number(data.generatorLitres) * 100) / 100).toLocaleString("en-US")}`)))), !quick && (data.gridConnected === "yes" || solar || generator) && h(OtherUseCard, {
+    data: data,
+    onChange: onChange,
+    lang: lang
+  }), h(NavButtons, {
     onBack: onBack,
     onNext: onNext,
     nextDisabled: !ready,
     lang: lang
   }));
+}
+// The school's other electricity use (lights, computers, pumps): a file of hourly kW, or an
+// estimate from the bills or a list of appliances. Added to the cooking load in SAM.
+function OtherUseCard({
+  data,
+  onChange,
+  lang
+}) {
+  const [fileError, setFileError] = useState("");
+  const mode = data.otherUseMode || "";
+  const n = v => Math.round(v).toLocaleString("en-US");
+  const fmt = v => (Math.round(v * 10) / 10).toLocaleString("en-US");
+  let preview = null;
+  try {
+    preview = otherLoad(normalizeInputsForTest(data));
+  } catch (e) {
+    preview = null;
+  }
+  const rows = Array.isArray(data.otherAppliances) ? data.otherAppliances : [];
+  const setRow = (id, patch) => onChange({ otherAppliances: rows.map(r => r.id === id ? { ...r, ...patch } : r) });
+  const readFile = e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const r = parseLoadFile(reader.result);
+      if (r.error) {
+        setFileError(t("otherUseFileErr_" + r.error, lang, r.error === "count" ? n(r.count) : r.line));
+        onChange({ otherUseFile: null });
+      } else {
+        setFileError("");
+        onChange({ otherUseFile: { name: f.name, values: r.values.map(v => Math.round(v * 1000) / 1000) } });
+      }
+    };
+    reader.readAsText(f);
+  };
+  const generator = data.generatorInstalled === "yes";
+  const inp = (() => { try { return normalizeInputsForTest(data); } catch (e) { return null; } })();
+  const litres = inp && inp.electricity.generatorLitres;
+  const cellInput = (r, key, testId, width, type = "number") => h(Input, {
+    type: type,
+    value: r[key] ?? "",
+    onChange: v => setRow(r.id, { [key]: v }),
+    "aria-label": t({ name: "otherUseName", count: "otherUseCount", watts: "otherUseWatts", hours: "otherUseHours" }[key], lang),
+    "data-testid": testId,
+    style: { width: width, padding: "8px 8px" }
+  });
+  return h(Card, {
+    testId: "other-use"
+  }, h(Label, {
+    optional: true,
+    lang: lang,
+    sub: t("otherUseSub", lang)
+  }, t("otherUseTitle", lang)), h("div", {
+    style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }
+  }, [["", "otherUseNone"], ["file", "otherUseFileOpt"], ["estimate", "otherUseEstimateOpt"]].map(([m, key]) => h(Button, {
+    key: m || "none",
+    onClick: () => onChange({ otherUseMode: m }),
+    variant: mode === m ? "primary" : "secondary",
+    testId: "other-use-" + (m || "none")
+  }, t(key, lang)))), mode === "file" && h(SubFields, null, h("div", { style: SUBTEXT }, t("otherUseFileHelp", lang)), h("input", {
+    type: "file",
+    accept: ".csv,.txt,text/csv,text/plain",
+    onChange: readFile,
+    "aria-label": t("otherUseFileOpt", lang),
+    "data-testid": "other-use-upload"
+  }), fileError ? h("div", {
+    "data-testid": "other-use-error",
+    style: { ...SUBTEXT, color: colors.danger }
+  }, fileError) : data.otherUseFile && data.otherUseFile.values && preview && h("div", {
+    "data-testid": "other-use-file-ok",
+    style: { ...SUBTEXT, color: colors.success }
+  }, "✓ ", t("otherUseFileOk", lang, data.otherUseFile.name, n(data.otherUseFile.values.length), n(preview.annualKWh), fmt(preview.peakKW)))), mode === "estimate" && h(SubFields, null, data.gridConnected === "yes" && h(NumberField, {
+    label: t("otherUseGridKWh", lang),
+    value: data.otherGridKWh,
+    onChange: v => onChange({ otherGridKWh: v }),
+    optional: true,
+    testId: "other-grid-kwh",
+    lang: lang
+  }), generator && litres > 0 && h("div", {
+    "data-testid": "other-generator",
+    style: { ...SUBTEXT, marginTop: 10 }
+  }, t("otherUseGenerator", lang, n(litres), n(litres * ASSUMPTIONS.GENERATOR_KWH_PER_L))), h("div", { style: SUBTEXT }, t("otherUseBillsHelp", lang)), h("div", {
+    style: { fontSize: 14, fontWeight: 600, marginTop: 14 }
+  }, t("otherUseAppliancesTitle", lang)), rows.map(r => h("div", {
+    key: r.id,
+    "data-testid": "appliance-" + r.id,
+    style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 8 }
+  }, cellInput(r, "name", "appliance-name-" + r.id, 150, "text"), cellInput(r, "count", "appliance-count-" + r.id, 70), h("span", { style: { fontSize: 13 } }, "\xD7"), cellInput(r, "watts", "appliance-watts-" + r.id, 80), h("span", { style: { fontSize: 13 } }, "W,"), cellInput(r, "hours", "appliance-hours-" + r.id, 70), h("span", { style: { fontSize: 13 } }, "h"), h(Select, {
+    value: r.when || "day",
+    label: t("otherUseWhen", lang),
+    onChange: v => setRow(r.id, { when: v }),
+    style: { width: "auto", flex: "1 1 160px", padding: "8px 8px" },
+    options: OTHER_USE_WHEN.map(w => ({ value: w, label: t("otherWhen_" + w, lang) }))
+  }), h("button", {
+    type: "button",
+    "data-testid": "appliance-remove-" + r.id,
+    onClick: () => onChange({ otherAppliances: rows.filter(x => x.id !== r.id) }),
+    style: { background: "none", border: "none", color: colors.danger, textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit", fontSize: 13 }
+  }, t("otherUseRemove", lang)))), rows.length > 0 && h("div", { style: { ...SUBTEXT, marginTop: 6 } }, [t("otherUseName", lang), t("otherUseCount", lang), t("otherUseWatts", lang), t("otherUseHours", lang), t("otherUseWhen", lang)].join(" \xB7 ")), h("div", { style: { marginTop: 8 } }, h(Button, {
+    onClick: () => onChange({ otherAppliances: [...rows, { id: "a" + (rows.reduce((m, r) => Math.max(m, Number(String(r.id).slice(1)) || 0), 0) + 1), name: "", count: "", watts: "", hours: "", when: "day" }] }),
+    variant: "secondary",
+    testId: "appliance-add"
+  }, t("otherUseAdd", lang))), h("div", {
+    "data-testid": "other-use-result",
+    style: { fontSize: 14, marginTop: 12, color: preview ? colors.success : colors.textSecondary, fontWeight: preview ? 600 : 400 }
+  }, preview ? "✓ " + t("otherUseResult", lang, n(preview.annualKWh), fmt(preview.peakKW)) : t("otherUseNoResult", lang))));
 }
 // The school's pots: size, number and material. Only magnetic pots work on induction.
 function PotList({
@@ -5065,7 +6035,170 @@ async function downloadText(name, text) {
     console.warn("download failed", e);
   }
 }
-// Induction kitchen (pots, 8 kW hobs) and the hourly year for SAM
+// What the local SAM program needs: the hourly cooking load, the place, today's equipment,
+// the grid (or backup gas) price and the standard components, all in the chosen currency
+// (appliance: "induction" hobs or built-in "ecooker" pots)
+function samPayload(results, appliance = "induction") {
+  const A = ASSUMPTIONS, inp = results.inputs, e = results.electricity;
+  const curr = currencyFor(inp.currency);
+  const kitchen = appliance === "ecooker" && results.ecooker ? results.ecooker : results.kitchen;
+  const load = hourlyLoad(inp, kitchen);
+  const loc = schoolLocation(inp);
+  const facing = { north: 0, east: 90, south: 180, west: 270 }[e.solarFacing];
+  const comps = { ...A.SAM_COMPONENTS_KES };
+  for (const k of ["panel_price", "battery_price", "inverter_price"]) comps[k] = Math.round(comps[k] * curr.fromKES * 100) / 100;
+  let grid;
+  if (e.gridConnected === "yes" && e.pricePerKWh > 0) {
+    grid = { kind: "grid", price_per_kwh: e.pricePerKWh, fixed_per_month: e.gridFixedCharge || 0, net_metering: e.gridExport === "net" };
+  } else {
+    // Off the grid the shortfall is cooked with gas: gas for the heat 1 kWh in the cooker gives
+    const localCode = COUNTRY_CURRENCY[inp.country];
+    const kgPerKWh = 3.6 * kitchen.efficiency / (A.LPG_MJ_PER_KG * A.STOVE_EFFICIENCY.lpg);
+    grid = { kind: "gas", price_per_kwh: Math.round(convertAmount(A.FUEL_PRICE_PER_KG[inp.country].lpg, localCode, inp.currency) * kgPerKWh * 100) / 100, fixed_per_month: 0 };
+  }
+  return {
+    version: 1,
+    school: inp.schoolName || "",
+    currency: inp.currency,
+    location: { lat: loc.lat, lon: loc.lon, tz: 3, source: loc.source },
+    monthly_ghi: inp.irradiance.monthly,
+    appliance: kitchen.appliance,
+    load_kw: load.kw.map(x => Math.round(x * 1000) / 1000),
+    // the school's other electricity use (lights, computers, pumps), when given
+    other_load_kw: (o => o ? o.kw.map(x => Math.round(x * 1000) / 1000) : null)(otherLoad(inp)),
+    // e-cooker elements switch on and off: all on at once is the inverter's peak, not the hourly average
+    peak_kw: kitchen.peakKW,
+    existing: {
+      pv_kw: e.solarInstalled === "yes" ? e.solarKW : 0,
+      inverter_kw: e.solarInverterKW || 0,
+      tilt: e.solarFacing === "flat" ? 0 : e.solarTilt,
+      azimuth: facing === undefined ? null : facing,
+      battery_kwh: e.batteryInstalled === "yes" ? e.batteryKWh : 0,
+      battery_power_kw: e.batteryPowerKW || 0,
+      min_soc: e.batteryMinSoc
+    },
+    grid,
+    components: comps,
+    targets: A.SAM_TARGETS
+  };
+}
+
+// Results of the local SAM program: today's system, and the cheapest set of standard
+// panels, batteries and inverters for each coverage target
+function SamCard({
+  results,
+  curr,
+  lang
+}) {
+  const [status, setStatus] = useState("checking"); // checking, offline, ready, running, done, error
+  const [out, setOut] = useState(null);
+  const [error, setError] = useState("");
+  const [appliance, setAppliance] = useState("induction");
+  const url = ASSUMPTIONS.SAM_SERVER_URL;
+  const check = () => {
+    setStatus("checking");
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = setTimeout(() => ctl && ctl.abort(), 2000);
+    fetch(url + "/health", { signal: ctl ? ctl.signal : undefined }).then(r => r.json()).then(j => {
+      clearTimeout(timer);
+      setStatus(j && j.ok ? "ready" : "offline");
+    }).catch(() => {
+      clearTimeout(timer);
+      setStatus("offline");
+    });
+  };
+  useEffect(check, []);
+  const run = () => {
+    setStatus("running");
+    setError("");
+    fetch(url + "/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(samPayload(results, appliance))
+    }).then(r => r.json()).then(j => {
+      if (j.error) throw new Error(j.error);
+      setOut(j);
+      setStatus("done");
+    }).catch(e => {
+      setError(String(e && e.message || e));
+      setStatus("error");
+    });
+  };
+  const download = () => downloadText("sam-input-" + results.inputs.country + "-" + appliance + ".json", JSON.stringify(samPayload(results, appliance)));
+  const pick = a => () => {
+    if (a === appliance) return;
+    setAppliance(a);
+    setOut(null);
+    if (status === "done" || status === "error") setStatus("ready");
+  };
+  const money = v => formatMoney(v, curr);
+  const n = v => Math.round(v).toLocaleString("en-US");
+  const avg = arr => arr.reduce((s, x) => s + x, 0) / arr.length;
+  const p = (text, testId, style) => h("p", {
+    "data-testid": testId,
+    style: { fontSize: 14, lineHeight: 1.6, margin: "0 0 10px 0", ...style }
+  }, text);
+  const cell = { padding: "6px 8px", borderBottom: `1px solid ${colors.border}`, textAlign: "right", whiteSpace: "nowrap" };
+  const backup = out && results.electricity.gridConnected !== "yes" ? "Gas" : "Grid";
+  return h(Card, {
+    testId: "sam"
+  }, h("div", {
+    style: { fontSize: 13, textTransform: "uppercase", letterSpacing: 1, color: colors.textSecondary, marginBottom: 12 }
+  }, t("samTitle", lang)), p(t("samIntro", lang)), p(status === "checking" ? t("samChecking", lang) : status === "offline" ? t("samOffline", lang) : status === "running" ? t("samRunning", lang) : status === "error" ? t("samError", lang, error) : t("samReady", lang), "sam-status", {
+    color: status === "error" ? colors.danger : status === "offline" ? colors.textSecondary : colors.text
+  }), results.ecooker && h("div", {
+    style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 12, fontSize: 14 }
+  }, t("samAppliance", lang), ":", ["induction", "ecooker"].map(a => h(Button, {
+    key: a,
+    onClick: pick(a),
+    variant: appliance === a ? "primary" : "secondary",
+    disabled: status === "running",
+    testId: "sam-appliance-" + a
+  }, t(a === "ecooker" ? "samApplianceEcooker" : "samApplianceInduction", lang)))), h("div", {
+    style: { display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 10 }
+  }, h(Button, {
+    onClick: run,
+    disabled: status !== "ready" && status !== "done" && status !== "error",
+    testId: "sam-run"
+  }, t("samRun", lang)), status === "offline" && h(Button, {
+    onClick: check,
+    variant: "secondary",
+    testId: "sam-retry"
+  }, t("samRetry", lang)), h(Button, {
+    onClick: download,
+    variant: "secondary",
+    testId: "sam-download"
+  }, t("samDownload", lang))), out && h("div", {
+    "data-testid": "sam-result"
+  }, p(t(results.electricity.gridConnected === "yes" ? "samToday" : "samTodayGas", lang, n(out.current.grid_kwh), money(avg(out.current.cost_monthly)), out.current.coverage), "sam-today"), h("div", {
+    style: { overflowX: "auto" }
+  }, h("table", {
+    style: { borderCollapse: "collapse", fontSize: 13, width: "100%" }
+  }, h("thead", null, h("tr", null, ["samColTarget", "samColPanels", "samColBatteries", "samColInverters", "samColUpfront", backup === "Gas" ? "samColGas" : "samColGrid", "samColTotal"].map(k => h("th", {
+    key: k,
+    style: { ...cell, fontWeight: 600, textAlign: k === "samColTarget" ? "left" : "right" }
+  }, t(k, lang, out.components.years))))), h("tbody", null, out.options.map(o => h("tr", {
+    key: o.target,
+    "data-testid": "sam-option-" + o.target,
+    style: o.target === out.cheapest_target ? { background: colors.primaryLight } : null
+  }, h("td", { style: { ...cell, textAlign: "left" } }, o.target + "%", o.target === out.cheapest_target && " ★"), o.unreachable ? h("td", {
+    colSpan: 6,
+    style: { ...cell, textAlign: "left" }
+  }, t("samUnreachable", lang)) : [h("td", { key: "p", style: cell }, n(o.panels), " (", o.new_pv_kw, " kW)"), h("td", { key: "b", style: cell }, n(o.batteries), " (", n(o.new_battery_kwh), " kWh)"), h("td", { key: "i", style: cell }, n(o.inverters)), h("td", { key: "c", style: cell }, money(o.capex)), h("td", { key: "g", style: cell }, money(avg(o.cost_monthly))), h("td", { key: "t", style: cell }, money(o.total_cost))]))))), out.other_kwh > 0 && p(t("samOther", lang, n(out.cooking_kwh), n(out.other_kwh)), "sam-other", { marginTop: 10 }), (j => j && p(t(j.flag ? "samOversize" : "samNoOversize", lang, j.jump_pct, j.limit_pct), "sam-oversize", {
+    marginTop: 10, color: j.flag ? colors.warning || colors.accent : colors.text
+  }))(out.oversize_100), (r => r && p(r.error ? t("samYearsNone", lang) : r.worst_coverage >= 100 ? t("samYearsOk", lang, r.years[0], r.years[1]) : r.sized_for_worst && !r.sized_for_worst.unreachable ? t("samYearsWorst", lang, r.years[0], r.years[1], r.worst_year, r.worst_coverage, n(r.sized_for_worst.panels), n(r.sized_for_worst.batteries), money(r.sized_for_worst.capex), r.extra_capex_pct) : t("samYearsWorstNone", lang, r.years[0], r.years[1], r.worst_year, r.worst_coverage), "sam-years"))(out.real_years), p(t("samNotes", lang, out.components.panel_w, out.components.battery_kwh, out.components.inverter_kw, out.weather, out.simulations, out.seconds, out.components.years), "sam-notes", {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 10
+  })));
+}
+
+// "2 × 200 L, 1 × 100 L"
+function ecookerSizesText(sizes) {
+  return sizes.map(e => e.count + " \xD7 " + e.litres + " L").join(", ");
+}
+
+// Induction kitchen (pots, 8 kW hobs), the built-in e-cookers, and the hourly year for SAM
 function KitchenCard({
   results,
   lang
@@ -5099,7 +6232,29 @@ function KitchenCard({
       color: colors.textSecondary,
       marginBottom: 12
     }
-  }, t("kitchenTitle", lang)), p(k.legacyOk ? t("kitchenPotsOk", lang, n(k.diners), n(k.litresNeeded)) : t("kitchenPots", lang, n(k.diners), n(k.litresNeeded), n(k.compatibleLitres), k.extraPotsForVolume), "kitchen-pots"), p(results.energySource === "fuel" ? t("kitchenEnergyFuel", lang, results.energyPerDinerMJ.toLocaleString("en-US")) : t("kitchenEnergyDefault", lang, results.energyPerDinerMJ.toLocaleString("en-US")), "kitchen-energy"), meal && p(t("kitchenHobs", lang, k.hobs, t(MEAL_KEYS[k.demandingMeal], lang).toLowerCase(), n(meal.kwh), formatClock(meal.start), formatClock(meal.end)), "kitchen-hobs"), k.extraPots > k.extraPotsForVolume && p(t("kitchenPotsHobs", lang, k.hobs, k.extraPots), "kitchen-pots-hobs"), p(t("kitchenYear", lang, n(y.annualKWh), y.schoolDays, country, y.peakKW.toLocaleString("en-US")), "kitchen-year"), h("div", {
+  }, t("kitchenTitle", lang)), p(k.legacyOk ? t("kitchenPotsOk", lang, n(k.diners), n(k.litresNeeded)) : t("kitchenPots", lang, n(k.diners), n(k.litresNeeded), n(k.compatibleLitres), k.extraPotsForVolume), "kitchen-pots"), p(results.energySource === "fuel" ? t("kitchenEnergyFuel", lang, results.energyPerDinerMJ.toLocaleString("en-US")) : t("kitchenEnergyDefault", lang, results.energyPerDinerMJ.toLocaleString("en-US")), "kitchen-energy"), meal && p(t("kitchenHobs", lang, k.hobs, t(MEAL_KEYS[k.demandingMeal], lang).toLowerCase(), n(meal.kwh), formatClock(meal.start), formatClock(meal.end)), "kitchen-hobs"), k.extraPots > k.extraPotsForVolume && p(t("kitchenPotsHobs", lang, k.hobs, k.extraPots), "kitchen-pots-hobs"), p(t("kitchenYear", lang, n(y.annualKWh), y.schoolDays, country, y.peakKW.toLocaleString("en-US")), "kitchen-year"), (ec => ec && ec.demandingMeal && p(t("kitchenEcooker", lang, n(ec.litres), n(ec.diners), ecookerSizesText(ec.sizes), t(MEAL_KEYS[ec.demandingMeal], lang).toLowerCase(), n(ec.meals[ec.demandingMeal].kwh), formatClock(ec.meals[ec.demandingMeal].start), formatClock(ec.meals[ec.demandingMeal].end), (Math.round(ec.powerKW * 10) / 10).toLocaleString("en-US"), n(results.hourlyEcooker.annualKWh), results.hourlyEcooker.peakKW.toLocaleString("en-US")), "kitchen-ecooker"))(results.ecooker), (o => o && p(t("kitchenOther_" + o.source, lang, n(o.annualKWh), o.peakKW.toLocaleString("en-US")), "kitchen-other"))(results.otherUse), (b => b.batteryInstalled === "yes" && b.batteryKWh > 0 && p(t("kitchenBattery", lang, [
+    b.batteryKWh.toLocaleString("en-US") + " kWh",
+    b.batteryType && t("battery_" + b.batteryType, lang),
+    b.batteryVoltage && (b.batteryVoltage === "high" ? t("batteryVoltageHigh", lang) : b.batteryVoltage + " V"),
+    b.batteryPowerKW && b.batteryPowerKW.toLocaleString("en-US") + " kW",
+    b.batteryMinSoc !== null && t("batteryMinSoc", lang).replace(/ \(%\)$/, "").toLowerCase() + " " + b.batteryMinSoc + "%",
+    b.batteryCoupling && b.batteryCoupling.toUpperCase(),
+    b.batteryYear && String(b.batteryYear)
+  ].filter(Boolean).join(", ")), "kitchen-battery"))(results.electricity), (e => e.solarInstalled === "yes" && e.solarKW > 0 && p(t("kitchenSolar", lang, [
+    e.solarKW.toLocaleString("en-US") + " kWp",
+    e.solarInverterKW && e.solarInverterKW.toLocaleString("en-US") + " kW AC",
+    e.solarModuleType && t("solarModule_" + e.solarModuleType, lang),
+    e.solarMounting && t("solarMounting_" + e.solarMounting, lang).toLowerCase(),
+    e.solarFacing && t("solarFacing_" + e.solarFacing, lang).toLowerCase(),
+    e.solarTilt !== null && e.solarTilt + "°",
+    e.solarYear && String(e.solarYear)
+  ].filter(Boolean).join(", ")), "kitchen-solar"))(results.electricity), (e => e.gridConnected === "yes" && p(t("kitchenGrid", lang, [
+    e.pricePerKWh !== null && results.inputs.currency + " " + e.pricePerKWh.toLocaleString("en-US") + "/kWh",
+    e.gridFixedCharge !== null && results.inputs.currency + " " + e.gridFixedCharge.toLocaleString("en-US") + "/" + (lang === "sw" ? "mwezi" : "month"),
+    e.gridExport && t("gridExport_" + e.gridExport, lang).toLowerCase(),
+    e.outageDays !== null && t("outageDays", lang).toLowerCase() + " " + e.outageDays,
+    e.outageHours !== null && e.outageHours + " h"
+  ].filter(Boolean).join(", ")), "kitchen-grid"))(results.electricity), h("div", {
     style: {
       display: "flex",
       flexWrap: "wrap",
@@ -5227,7 +6382,7 @@ function ResultsView({
   const recommendation = generateRecommendation(results, lang);
   // Vendors only for solutions still in the results
   const vendors = VENDORS.filter(v => v.solutions.some(id => results.solutions.some(s => s.id === id)));
-  const pvSolution = results.solutions.find(s => s.id === "pv");
+  const pvSolution = results.solutions.find(s => s.electric);
   return h("div", null, h("div", {
     style: {
       background: `linear-gradient(135deg, ${colors.primaryDark}, ${colors.primary})`,
@@ -5711,6 +6866,10 @@ function ResultsView({
   }), pvSolution && h(KitchenCard, {
     results: results,
     lang: lang
+  }), results.kitchen && h(SamCard, {
+    results: results,
+    curr: curr,
+    lang: lang
   }), results.electricity.unmetNeeds && h(Card, {
     style: {
       borderLeft: `4px solid ${colors.accent}`,
@@ -5783,7 +6942,7 @@ function ResultsView({
     }
   }, solutionDesc(s, lang)), s.id === "scheffler_lpg" && s.details.spaceShortfall > 0 && h(Alert, {
     type: "warning"
-  }, t("spaceShortfallNote", lang, s.details.spaceRequired)), s.id === "pv" && s.details.spaceShortfall > 0 && h(Alert, {
+  }, t("spaceShortfallNote", lang, s.details.spaceRequired)), s.electric && s.details.spaceShortfall > 0 && h(Alert, {
     type: "info"
   }, t("pvSpaceNote", lang, s.details.spaceRequired.toLocaleString("en-US"), (s.details.spaceRequired - s.details.spaceShortfall).toLocaleString("en-US"))), h(CollapsibleSection, {
     title: lang === "sw" ? "Maelezo ya kiufundi" : "Technical details",
@@ -5803,7 +6962,7 @@ function ResultsView({
     style: {
       fontSize: 13
     }
-  }, lang === "sw" ? "Nafasi inayohitajika" : "Space required", ": ", h("strong", null, s.details.spaceRequired, "m\xB2"))), s.id === "pv" && h(Fragment, null, h("div", {
+  }, lang === "sw" ? "Nafasi inayohitajika" : "Space required", ": ", h("strong", null, s.details.spaceRequired, "m\xB2"))), s.electric && h(Fragment, null, h("div", {
     style: {
       fontSize: 13
     }
@@ -5819,7 +6978,7 @@ function ResultsView({
     style: {
       fontSize: 13
     }
-  }, lang === "sw" ? "Majiko ya induction" : "Induction hobs", ": ", h("strong", null, results.kitchen.hobs, " \xD7 ", results.kitchen.hobKW, " kW"))), h("div", {
+  }, s.details.ecookers ? h(Fragment, null, t("ecookerPots", lang), ": ", h("strong", null, ecookerSizesText(s.details.ecookers))) : h(Fragment, null, lang === "sw" ? "Majiko ya induction" : "Induction hobs", ": ", h("strong", null, results.kitchen.hobs, " \xD7 ", results.kitchen.hobKW, " kW")))), h("div", {
     style: {
       fontSize: 13
     }
@@ -5862,7 +7021,20 @@ function ResultsView({
       color: colors.textSecondary,
       marginTop: 6
     }
-  }, lang === "sw" ? "Majiko ya induction hudumu ~miaka 6 katika matumizi makubwa ya taasisi. Gharama za kubadilisha zimejumuishwa katika TCO ya miaka 30. Scheffler HAIHITAJI sufuria mpya." : "Induction burners last ~6 years in heavy institutional use. Replacement costs are included in the 30-year TCO. Scheffler solar thermal does NOT require new cookware."))), h(CollapsibleSection, {
+  }, lang === "sw" ? "Majiko ya induction yanadhaniwa kudumu takriban miaka 10 katika matumizi makubwa ya taasisi. Gharama za kubadilisha zimejumuishwa katika TCO ya miaka 30. Scheffler HAIHITAJI sufuria mpya." : "Induction burners are assumed to last about 10 years in heavy institutional use. Replacement costs are included in the 30-year TCO. Scheffler solar thermal does NOT require new cookware."))), s.details.ecookers && h("div", {
+    "data-testid": "ecooker-info-" + s.coverage,
+    style: {
+      padding: "12px 16px",
+      borderRadius: 8,
+      marginBottom: 16,
+      background: "#FFF3E0",
+      borderLeft: `4px solid ${colors.accent}`
+    }
+  }, h("div", {
+    style: { fontSize: 13, fontWeight: 700, color: colors.accent, marginBottom: 4 }
+  }, t("ecookerTitle", lang)), h("div", {
+    style: { fontSize: 13, lineHeight: 1.5, color: colors.text }
+  }, t("ecookerDesc", lang, s.details.ecookers.reduce((n, e) => n + e.count, 0), ecookerSizesText(s.details.ecookers), formatMoney(s.details.ecookerCapex, curr), ASSUMPTIONS.ECOOKER_LIFESPAN_YRS))), h(CollapsibleSection, {
     title: lang === "sw" ? "Vidokezo vya kupikia" : "Cooking tips",
     lang: lang
   }, h("div", {
@@ -6081,6 +7253,7 @@ const INITIAL_DATA = {
   lightFoods: [],
   lightFoodTimes: {},
   lightFoodPercent: {},
+  customDishes: [],
   schoolWeeks: "", // blank = the national school calendar
   currency: "", // "" = the country's currency
   availableSpace: "",
@@ -6091,13 +7264,23 @@ const INITIAL_DATA = {
   gridPrice: undefined, // undefined = national average price for the country
   solarInstalled: "",
   solarKW: "",
-  solarPanels: "",
-  solarPanelArea: "",
+  solarInverterKW: "",
+  solarMounting: "",
+  solarTilt: "",
+  solarFacing: "",
+  solarModuleType: "",
+  solarYear: "",
+  gridFixedCharge: "",
+  gridExport: "",
   solarRoofFree: "",
   batteryInstalled: "",
   batteryKWh: "",
   batteryType: "",
-  batteryNotes: "",
+  batteryVoltage: "",
+  batteryPowerKW: "",
+  batteryMinSoc: "",
+  batteryCoupling: "",
+  batteryYear: "",
   generatorInstalled: "",
   generatorFuelCost: "",
   generatorLitres: "",

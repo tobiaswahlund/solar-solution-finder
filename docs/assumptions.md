@@ -19,27 +19,31 @@
 | 19a | Meal cooking times | Default start–ready: breakfast 5:00–6:30 am, morning tea 9–10 am, lunch 10 am–12:30 pm, afternoon tea 2:30–3:30 pm, dinner 3:30–6 pm. Editable | 🟡 |
 | 19b | Solar meal | ≥ 50% of cooking time inside 9 am–4 pm | 🟡 |
 | 31a | Food energy factor | Separate for main meals (lunch, dinner) and light meals (breakfast, teas): mean of each group's dishes weighted by times per week or % of meals. Counts must add up to the group's meals a week (or 100%). No light dish chosen = factor 1.0 | 🟡 |
-| 31 | Energy/student/day | 3.0 MJ (L+S baseline) | 🟡 Needs ISC |
+| 31 | Energy/student/day | 1.0 MJ (L+S baseline; was 3.0 MJ, changed 2026-12-03, see `docs/sources.md`) | 🟡 |
 
 ---
 
 ## 2. Food Energy Intensity
 
-⚠️ **Most important assumptions to validate.**
+Energy per serving of each dish relative to the others, rice = 0.85. Source: a whole-school cooking test in one Kenyan school kitchen, firewood per dish cooked for about 427 people (ECOCA East Africa / MECS 2025, *Transitioning Church-based Institutions to Solar-powered e-Cooking in Kenya*, p. 10). Factor = kg of firewood ÷ 9.626 (rice) × 0.85. One school and one test, so 🟡.
 
-| Food | Multiplier | Status |
-|------|-----------|--------|
-| Ugali | 1.30 | 🔴 |
-| Beans | 1.30 | 🔴 |
-| Makande | 1.25 | 🔴 |
-| Stew/meat | 0.90 | 🔴 |
-| Rice | 0.85 | 🔴 |
-| Chapati | 0.70 | 🔴 |
-| Cassava/Potatoes | 0.50 | 🔴 |
-| Greens | 0.50 | 🔴 |
-| Porridge | 0.40 | 🔴 |
-| Eggs | 0.30 | 🔴 |
-| Tea | 0.25 | 🔴 |
+| Food | Firewood in the test | Multiplier | Status |
+|------|------|-----------|--------|
+| Makande | ndengu 13.0 kg (maize and pulses, similar) | 1.15 | 🟡 |
+| Beans | 12.8 kg | 1.13 | 🟡 |
+| Ugali | 12.3 kg | 1.09 | 🟡 |
+| Porridge | 10.9 kg | 0.96 | 🟡 |
+| Rice | 9.6 kg | 0.85 | 🟡 |
+| Tea | 9.4 kg (mid-morning meal) | 0.83 | 🟡 |
+| Stew/meat | 9.3 kg (vegetables and beef) | 0.82 | 🟡 |
+| Greens | 4.6 kg (cabbage, sukuma) | 0.41 | 🟡 |
+| Chapati | no source | 0.70 | 🔴 |
+| Cassava/Potatoes | no source | 0.50 | 🔴 |
+| Eggs | no source | 0.30 | 🔴 |
+
+Earlier values (no source): ugali and beans 1.30, makande 1.25, stew 0.90, greens 0.50, porridge 0.40, tea 0.25.
+
+**The school's own dishes.** A school can add a dish with its own factor, or with the fuel it takes. Fuel is turned into a factor by comparing it with rice in the cooking test: factor = (useful heat per person) ÷ (9.626 kg firewood × 15.6 MJ/kg × 15% ÷ 427 people) × 0.85. Gas, charcoal and electricity count as firewood with the same useful heat (stove efficiencies in §Fuel). 🟡
 
 ---
 
@@ -90,9 +94,9 @@
 | Component | Life | Replacements | Cost factor | Status |
 |-----------|------|-------------|------------|--------|
 | PV panels | 30 yr | 0 | — | ✅ |
-| LFP batteries | 10 yr | 2 | 60% | ✅ |
-| Inverter | 10 yr | 2 | 80% | ✅ |
-| Induction burners | 6 yr | 4 | 85% | 🟡 |
+| LFP batteries | 15 yr | 1 | 60% | 🟡 |
+| Inverter | 15 yr | 1 | 80% | 🟡 |
+| Induction burners | 10 yr | 2 | 85% | 🟡 |
 | Cookware | 15 yr | 1 | 80% | 🟡 |
 | Scheffler | 30 yr | 0 | — | ✅ |
 
@@ -198,7 +202,7 @@ These numbers were already used by the calculations but were not in this registe
 | Assumption | Value | Status |
 |-----------|-------|--------|
 | Main meal (lunch, dinner) share of daily energy | 50% each | 🟡 |
-| Light meal (breakfast, teas) share | 10% each | 🟡 |
+| Light meal (breakfast, teas) share | 50% each, like a main meal; the dish factor sets the difference (in the cooking test a porridge breakfast took 11.2 kg firewood, lunch 10.1 kg) | 🟡 |
 | Ground area per Scheffler dish | 16 m² × 2.5 spacing = 40 m² | 🟡 |
 | Minimum Scheffler dishes | 2 | 🟡 |
 | Scheffler kitchen modifications | KES 200,000 | 🟡 |
@@ -206,7 +210,33 @@ These numbers were already used by the calculations but were not in this registe
 | New pots | 100 L each | 🟡 |
 | Induction hob | 8 kW, one pot each | 🟡 |
 | Induction efficiency (kitchen sizing, hourly load) | 85% | 🟡 |
-| Heat per person and day | From the school's fuel amounts; 3.0 MJ when an amount is missing or only estimated | 🟡 |
+| Heat per person and day | From the school's fuel amounts; 1.0 MJ when an amount is missing or only estimated | 🟡 |
+
+### SAM simulation (sam/)
+
+| Assumption | Value | Status |
+|---|---|---|
+| Standard panel | 250 W, SEK 1,200 (KES 15,150), Yennenga study table 10 | 🟡 |
+| Standard battery | LFP 15.36 kWh, SEK 35,000 (KES 441,800), 0.5C, down to 10%, Yennenga study | 🟡 |
+| Standard hybrid inverter | 4 kW, KES 160,000 (KES 40,000 per kW; no price in the study) | 🔴 |
+| Installation | 25% of the equipment | 🟡 |
+| Panels | facing the equator, 10° tilt, PVWatts losses 14%, DC/AC 1.2 | 🟡 |
+| Weather | PVGIS typical year; monthly averages without internet (no cloudy days) | 🟡 |
+| Battery and inverter life | 15 years, replaced at 60% and 80% of today's price; 30-year cost undiscounted | 🟡 |
+| Load | cooking only | 🟡 |
+
+### Built-in e-cookers (Ecobora)
+
+Every value with its source: `docs/sources.md`.
+
+| Assumption | Value | Status |
+|---|---|---|
+| Sizes and prices | 200 L USD 3,713.10, 100 L USD 3,276.40, 9 kW each, plus 16% VAT; freight left out, installation free (Ecobora invoice, April 2026) | ✅ Vendor |
+| Efficiency | 92% (MECS 2023, built-in element vs induction) | 🟡 |
+| Pot volume per person | 0.8 L (Ecobora: 300 L for 375 portions) | 🟡 |
+| Average draw while cooking | 4.4 kW a pot, 49% of 9 kW (Ecobora, thesis table 15) | 🟡 |
+| Life | 10 years (warranty 3 years) | 🟡 |
+| PV, battery | sized on the electricity, heat ÷ 92% | ✅ |
 
 ### Backup values for blank answers
 

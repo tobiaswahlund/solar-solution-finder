@@ -443,6 +443,99 @@ const FOOD_KEYS = {
   cassava: "foodCassava",
   potatoes: "foodPotatoes"
 };
+// The name of a dish on the menu: a built-in dish, or one the school added
+function dishName(inp, f, lang) {
+  if (FOOD_KEYS[f]) return t(FOOD_KEYS[f], lang);
+  const d = (inp.customDishes || []).find(x => x.id === f);
+  return d && d.name.trim() ? d.name.trim() : t("customDishDefaultName", lang);
+}
+const factorCategory = x => x >= 1.0 ? "high" : x >= 0.6 ? "medium" : "low";
+const CUSTOM_FUEL_UNIT = { firewood: "kg", charcoal: "kg", lpg: "kg", electric: "kWh" };
+const CUSTOM_FUEL_KEY = { firewood: "fuelFirewood", charcoal: "fuelCharcoal", lpg: "fuelLPG", electric: "fuelElectric" };
+// One dish the school made itself: name, and its energy as a factor or as the fuel it takes
+function CustomDishCard({
+  d,
+  inp,
+  data,
+  onChange,
+  onRemove,
+  lang
+}) {
+  const ref = ASSUMPTIONS.USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ * ASSUMPTIONS.MAIN_MEAL_SCALE;
+  const set = patch => onChange({
+    customDishes: (data.customDishes || []).map(x => x.id === d.id ? { ...x, ...patch } : x)
+  });
+  const raw = (data.customDishes || []).find(x => x.id === d.id) || {};
+  const fmt = (v, n = 2) => Number(v).toLocaleString("en-US", { maximumFractionDigits: n });
+  const others = Object.entries(FOOD_ENERGY).filter(([, f]) => f.groups.includes(d.group)).sort((a, b) => b[1].intensity - a[1].intensity);
+  const row = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 };
+  let result;
+  if (d.factor > 0) {
+    result = h("span", { style: { color: colors.success, fontWeight: 600 } }, "✓ ", t("customResult", lang, fmt(d.factor), fmt(d.factor * ref, 1)));
+  } else if (d.mode === "fuel" && d.amount > 0 && d.per === "week" && !(d.timesPerWeek > 0)) {
+    result = t("customNeedTimes", lang);
+  } else if (d.mode === "fuel" && d.amount > 0) {
+    result = t("customNeedStudents", lang);
+  } else {
+    result = t(d.mode === "fuel" ? "customNeedFuel" : "customNeedFactor", lang);
+  }
+  return h("div", {
+    "data-testid": "custom-" + d.id,
+    style: { marginTop: 12, padding: 12, borderRadius: 8, border: `1px solid ${colors.border}`, background: colors.bg || "#fafafa" }
+  }, h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
+    h("strong", { style: { fontSize: 14 } }, t("customDishTitle", lang)),
+    h("button", {
+      type: "button",
+      "data-testid": "remove-" + d.id,
+      onClick: onRemove,
+      style: { background: "none", border: "none", color: colors.danger, textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit", fontSize: 13 }
+    }, t("customRemove", lang))),
+  h("div", { style: row }, h(Input, {
+    type: "text",
+    value: raw.name || "",
+    placeholder: t("customNamePh", lang),
+    onChange: v => set({ name: v }),
+    "aria-label": t("customName", lang),
+    "data-testid": "custom-name-" + d.id,
+    style: { flex: "1 1 200px" }
+  }), h(Select, {
+    value: d.mode,
+    label: t("customHow", lang),
+    onChange: v => set({ mode: v }),
+    style: { flex: "1 1 200px", width: "auto" },
+    options: [{ value: "factor", label: t("customModeFactor", lang) }, { value: "fuel", label: t("customModeFuel", lang) }]
+  })),
+  d.mode === "factor" ? h("div", null, h("div", { style: row }, h("span", { style: { fontSize: 14 } }, t("customFactorLabel", lang)), h(Input, {
+    value: raw.factor ?? "",
+    onChange: v => set({ factor: v }),
+    step: "0.01",
+    "aria-label": t("customFactorLabel", lang),
+    "data-testid": "custom-factor-" + d.id,
+    style: { width: 100 }
+  })), h("div", { style: SUBTEXT }, t("customFactorHelp", lang, fmt(ref, 1)), " ", t("customRefTitle", lang), " ",
+    others.map(([k, f]) => `${t(FOOD_KEYS[k], lang).replace(/ \(.*\)$/, "")} ${fmt(f.intensity)}`).join(", "), "."))
+  : h("div", null, h("div", { style: row }, h(Input, {
+    value: raw.amount ?? "",
+    onChange: v => set({ amount: v }),
+    step: "0.1",
+    "aria-label": t("customAmount", lang),
+    "data-testid": "custom-amount-" + d.id,
+    style: { width: 100 }
+  }), h(Select, {
+    value: d.fuel,
+    label: t("customFuel", lang),
+    onChange: v => set({ fuel: v }),
+    style: { flex: "1 1 160px", width: "auto" },
+    options: Object.keys(CUSTOM_FUEL_UNIT).map(f => ({ value: f, label: `${CUSTOM_FUEL_UNIT[f]} ${t(CUSTOM_FUEL_KEY[f], lang).toLowerCase()}` }))
+  }), h(Select, {
+    value: d.per,
+    label: t("customPer", lang),
+    onChange: v => set({ per: v }),
+    style: { flex: "1 1 160px", width: "auto" },
+    options: [{ value: "time", label: t("customPerTime", lang) }, { value: "week", label: t("customPerWeek", lang) }]
+  })), h("div", { style: SUBTEXT }, t("customFuelHelp", lang))),
+  h("div", { "data-testid": "custom-result-" + d.id, style: { fontSize: 13, marginTop: 6 } }, result));
+}
 function FoodTag({
   category,
   lang
@@ -476,16 +569,30 @@ function DishGroup({
   const values = percent ? inp[pctKey] : inp[timesKey];
   const target = percent ? 100 : needed;
   const total = foods.reduce((s, f) => s + values[f], 0);
-  const toggleFood = f => {
-    const next = foods.includes(f) ? foods.filter(x => x !== f) : [...foods, f];
-    // A new set of dishes starts from an even split, so the totals always match
+  const customs = inp.customDishes.filter(d => d.group === group);
+  // A new set of dishes starts from an even split, so the totals always match
+  const listPatch = next => {
     const times = evenSplit(needed, next.length), pct = evenSplit(100, next.length);
-    onChange({
+    return {
       [foodsKey]: next,
       [timesKey]: Object.fromEntries(next.map((x, i) => [x, times[i]])),
       [pctKey]: Object.fromEntries(next.map((x, i) => [x, pct[i]]))
+    };
+  };
+  const toggleFood = f => onChange(listPatch(foods.includes(f) ? foods.filter(x => x !== f) : [...foods, f]));
+  const rawCustoms = data.customDishes || [];
+  const addCustom = () => {
+    const n = rawCustoms.reduce((m, d) => Math.max(m, Number(String(d.id).replace("custom_", "")) || 0), 0) + 1;
+    const id = "custom_" + n;
+    onChange({
+      customDishes: [...rawCustoms, { id, name: "", group, mode: "factor", factor: "", fuel: "firewood", amount: "", per: "time" }],
+      ...listPatch([...foods, id])
     });
   };
+  const removeCustom = id => onChange({
+    customDishes: rawCustoms.filter(d => d.id !== id),
+    ...listPatch(foods.filter(x => x !== id))
+  });
   const setValue = (f, v) => onChange({
     [percent ? pctKey : timesKey]: {
       ...values,
@@ -494,7 +601,7 @@ function DishGroup({
   });
   const btn = (f, d, text, aria) => h("button", {
     type: "button",
-    "aria-label": `${t(FOOD_KEYS[f], lang)}: ${aria}`,
+    "aria-label": `${dishName(inp, f, lang)}: ${aria}`,
     onClick: () => setValue(f, values[f] + d),
     style: {
       width: 32,
@@ -519,7 +626,7 @@ function DishGroup({
       gridTemplateColumns: mobile ? "1fr" : "1fr 1fr",
       gap: 0
     }
-  }, Object.entries(FOOD_ENERGY).map(([key, f]) => h(Checkbox, {
+  }, Object.entries(FOOD_ENERGY).filter(([, f]) => f.groups.includes(group)).map(([key, f]) => h(Checkbox, {
     key: key,
     checked: foods.includes(key),
     onChange: () => toggleFood(key),
@@ -527,13 +634,34 @@ function DishGroup({
       category: f.category,
       lang: lang
     }))
-  }))), foods.length === 1 && h("div", {
+  })), customs.map(d => h(Checkbox, {
+    key: d.id,
+    checked: foods.includes(d.id),
+    onChange: () => toggleFood(d.id),
+    label: h("span", null, dishName(inp, d.id, lang), " ", d.factor > 0 && h(FoodTag, {
+      category: factorCategory(d.factor),
+      lang: lang
+    }))
+  }))), customs.map(d => h(CustomDishCard, {
+    key: d.id,
+    d: d,
+    inp: inp,
+    data: data,
+    onChange: onChange,
+    onRemove: () => removeCustom(d.id),
+    lang: lang
+  })), h("button", {
+    type: "button",
+    "data-testid": "add-dish-" + group,
+    onClick: addCustom,
+    style: { background: "none", border: "none", color: colors.primary, textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit", fontSize: 14, marginTop: 10 }
+  }, "+ ", t("customAdd", lang)), foods.length === 1 && h("div", {
     style: {
       fontSize: 13,
       color: colors.textSecondary,
       marginTop: 8
     }
-  }, t(FOOD_KEYS[foods[0]], lang), ": ", percent ? t("dishOnePercent", lang) : t("dishOneDish", lang, needed)), foods.length >= 2 && h("div", {
+  }, dishName(inp, foods[0], lang), ": ", percent ? t("dishOnePercent", lang) : t("dishOneDish", lang, needed)), foods.length >= 2 && h("div", {
     style: {
       marginTop: 12,
       borderTop: `1px solid ${colors.border}`
@@ -550,7 +678,7 @@ function DishGroup({
       borderBottom: `1px solid ${colors.border}`,
       fontSize: 14
     }
-  }, h("span", null, t(FOOD_KEYS[f], lang)), percent ? h("span", {
+  }, h("span", null, dishName(inp, f, lang)), percent ? h("span", {
     style: {
       display: "flex",
       alignItems: "center",
@@ -561,7 +689,7 @@ function DishGroup({
     onChange: v => setValue(f, v),
     min: 0,
     max: 100,
-    "aria-label": `${t(FOOD_KEYS[f], lang)} %`,
+    "aria-label": `${dishName(inp, f, lang)} %`,
     style: {
       width: 80,
       padding: "6px 8px",
@@ -609,7 +737,8 @@ function StepMenu({
     const name = t(g === "main" ? "groupMainShort" : "groupLightShort", lang);
     if (!c.hasFoods) return t("dishMissing", lang, name);
     return c.unit === "percent" ? t("dishMismatchPercent", lang, name, c.total) : t("dishMismatchTimes", lang, name, c.total, c.needed);
-  });
+  }).concat(inp.customDishes.filter(d => !d.ok && groups.includes(d.group) && inp[d.group + "Foods"].includes(d.id))
+    .map(d => t("customIncomplete", lang, dishName(inp, d.id, lang))));
   const mainFoods = inp.mainFoods;
   // The meal choice (previous step) may have changed the number of meals a week:
   // then the stored counts no longer fit, so start again from an even split
@@ -754,6 +883,28 @@ const SUBTEXT = {
   margin: "4px 0 8px"
 };
 const hasValue = v => v !== "" && v !== null && v !== undefined;
+// An optional drop-down with a label, "Choose (optional)" first
+function SelectField({
+  label,
+  sub,
+  value,
+  onChange,
+  options,
+  lang
+}) {
+  return h("div", {
+    style: FIELD
+  }, h(Label, {
+    optional: true,
+    lang: lang,
+    sub: sub
+  }, label), h(Select, {
+    value: value || "",
+    label: label,
+    onChange: onChange,
+    options: [{ value: "", label: t("batteryTypeChoose", lang) }, ...options]
+  }));
+}
 function NumberField({
   label,
   sub,
@@ -987,7 +1138,26 @@ function StepElectricity({
   }, "⚠️ ", t("priceOutdated", lang, def.date))), h(FxNote, {
     data: data,
     lang: lang
-  })))), !quick && h(Card, null, h(Label, {
+  })), h(NumberField, {
+    label: t("gridFixedCharge", lang, code),
+    sub: t("gridFixedChargeSub", lang),
+    value: data.gridFixedCharge,
+    onChange: v => onChange({
+      gridFixedCharge: v
+    }),
+    optional: true,
+    testId: "grid-fixed",
+    lang: lang
+  }), h(SelectField, {
+    label: t("gridExport", lang),
+    sub: t("gridExportSub", lang),
+    value: data.gridExport,
+    onChange: v => onChange({
+      gridExport: v
+    }),
+    options: [{ value: "net", label: t("gridExport_net", lang) }, { value: "no", label: t("gridExport_no", lang) }],
+    lang: lang
+  }))), !quick && h(Card, null, h(Label, {
     optional: true,
     lang: lang
   }, t("solarInstalledQ", lang)), h(YesNo, {
@@ -1008,20 +1178,61 @@ function StepElectricity({
     testId: "solar-kw",
     lang: lang
   }), h(NumberField, {
-    label: t("solarPanels", lang),
-    value: data.solarPanels,
+    label: t("solarInverterKW", lang),
+    sub: t("solarInverterKWSub", lang),
+    value: data.solarInverterKW,
     onChange: v => onChange({
-      solarPanels: v
+      solarInverterKW: v
     }),
     optional: true,
+    testId: "solar-inverter",
+    lang: lang
+  }), h(SelectField, {
+    label: t("solarModuleType", lang),
+    sub: t("solarModuleTypeSub", lang),
+    value: data.solarModuleType,
+    onChange: v => onChange({
+      solarModuleType: v
+    }),
+    options: ["mono", "poly", "thin"].map(v => ({ value: v, label: t("solarModule_" + v, lang) })),
+    lang: lang
+  }), h(SelectField, {
+    label: t("solarMounting", lang),
+    value: data.solarMounting,
+    onChange: v => onChange({
+      solarMounting: v
+    }),
+    options: ["roof", "ground"].map(v => ({ value: v, label: t("solarMounting_" + v, lang) })),
+    lang: lang
+  }), h(SelectField, {
+    label: t("solarFacing", lang),
+    sub: t("solarFacingSub", lang),
+    value: data.solarFacing,
+    onChange: v => onChange({
+      solarFacing: v
+    }),
+    options: ["north", "east", "south", "west", "flat"].map(v => ({ value: v, label: t("solarFacing_" + v, lang) })),
     lang: lang
   }), h(NumberField, {
-    label: t("solarPanelArea", lang),
-    value: data.solarPanelArea,
+    label: t("solarTilt", lang),
+    sub: t("solarTiltSub", lang),
+    value: data.solarTilt,
     onChange: v => onChange({
-      solarPanelArea: v
+      solarTilt: v
     }),
     optional: true,
+    max: 90,
+    testId: "solar-tilt",
+    lang: lang
+  }), h(NumberField, {
+    label: t("solarYear", lang),
+    sub: t("solarYearSub", lang),
+    value: data.solarYear,
+    onChange: v => onChange({
+      solarYear: v
+    }),
+    optional: true,
+    testId: "solar-year",
     lang: lang
   }), h(NumberField, {
     label: t("solarRoofFree", lang),
@@ -1073,26 +1284,59 @@ function StepElectricity({
     style: FIELD
   }, h(Label, {
     optional: true,
-    lang: lang
-  }, t("batteryNotes", lang)), h("textarea", {
-    value: data.batteryNotes || "",
-    onChange: e => onChange({
-      batteryNotes: e.target.value
+    lang: lang,
+    sub: t("batteryVoltageSub", lang)
+  }, t("batteryVoltage", lang)), h(Select, {
+    value: data.batteryVoltage || "",
+    label: t("batteryVoltage", lang),
+    onChange: v => onChange({
+      batteryVoltage: v
     }),
-    placeholder: t("batteryNotesPh", lang),
-    "aria-label": t("batteryNotes", lang),
-    rows: 3,
-    maxLength: 1000,
-    style: {
-      width: "100%",
-      padding: "10px 12px",
-      borderRadius: 8,
-      border: `1px solid ${colors.border}`,
-      fontSize: 15,
-      fontFamily: "inherit",
-      boxSizing: "border-box"
-    }
-  })))), !quick && h(Card, null, h(Label, {
+    options: [{ value: "", label: t("batteryTypeChoose", lang) }, ...["12", "24", "48"].map(v => ({ value: v, label: v + " V" })), { value: "high", label: t("batteryVoltageHigh", lang) }]
+  })), h(NumberField, {
+    label: t("batteryPowerKW", lang),
+    sub: t("batteryPowerKWSub", lang),
+    value: data.batteryPowerKW,
+    onChange: v => onChange({
+      batteryPowerKW: v
+    }),
+    optional: true,
+    testId: "battery-power",
+    lang: lang
+  }), h(NumberField, {
+    label: t("batteryMinSoc", lang),
+    sub: t("batteryMinSocSub", lang),
+    value: data.batteryMinSoc,
+    onChange: v => onChange({
+      batteryMinSoc: v
+    }),
+    optional: true,
+    max: 100,
+    testId: "battery-min-soc",
+    lang: lang
+  }), h("div", {
+    style: FIELD
+  }, h(Label, {
+    optional: true,
+    lang: lang
+  }, t("batteryCoupling", lang)), h(Select, {
+    value: data.batteryCoupling || "",
+    label: t("batteryCoupling", lang),
+    onChange: v => onChange({
+      batteryCoupling: v
+    }),
+    options: [{ value: "", label: t("batteryTypeChoose", lang) }, { value: "dc", label: t("batteryCoupling_dc", lang) }, { value: "ac", label: t("batteryCoupling_ac", lang) }]
+  })), h(NumberField, {
+    label: t("batteryYear", lang),
+    sub: t("batteryYearSub", lang),
+    value: data.batteryYear,
+    onChange: v => onChange({
+      batteryYear: v
+    }),
+    optional: true,
+    testId: "battery-year",
+    lang: lang
+  }))), !quick && h(Card, null, h(Label, {
     optional: true,
     lang: lang
   }, t("generatorQ", lang)), h(YesNo, {
@@ -1139,12 +1383,123 @@ function StepElectricity({
   }), Number(data.generatorFuelCost) > 0 && Number(data.generatorLitres) > 0 && h("div", {
     "data-testid": "generator-per-litre",
     style: SUBTEXT
-  }, t("perLitre", lang, `${code} ${(Math.round(Number(data.generatorFuelCost) / Number(data.generatorLitres) * 100) / 100).toLocaleString("en-US")}`)))), null, h(NavButtons, {
+  }, t("perLitre", lang, `${code} ${(Math.round(Number(data.generatorFuelCost) / Number(data.generatorLitres) * 100) / 100).toLocaleString("en-US")}`)))), !quick && (data.gridConnected === "yes" || solar || generator) && h(OtherUseCard, {
+    data: data,
+    onChange: onChange,
+    lang: lang
+  }), h(NavButtons, {
     onBack: onBack,
     onNext: onNext,
     nextDisabled: !ready,
     lang: lang
   }));
+}
+// The school's other electricity use (lights, computers, pumps): a file of hourly kW, or an
+// estimate from the bills or a list of appliances. Added to the cooking load in SAM.
+function OtherUseCard({
+  data,
+  onChange,
+  lang
+}) {
+  const [fileError, setFileError] = useState("");
+  const mode = data.otherUseMode || "";
+  const n = v => Math.round(v).toLocaleString("en-US");
+  const fmt = v => (Math.round(v * 10) / 10).toLocaleString("en-US");
+  let preview = null;
+  try {
+    preview = otherLoad(normalizeInputsForTest(data));
+  } catch (e) {
+    preview = null;
+  }
+  const rows = Array.isArray(data.otherAppliances) ? data.otherAppliances : [];
+  const setRow = (id, patch) => onChange({ otherAppliances: rows.map(r => r.id === id ? { ...r, ...patch } : r) });
+  const readFile = e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const r = parseLoadFile(reader.result);
+      if (r.error) {
+        setFileError(t("otherUseFileErr_" + r.error, lang, r.error === "count" ? n(r.count) : r.line));
+        onChange({ otherUseFile: null });
+      } else {
+        setFileError("");
+        onChange({ otherUseFile: { name: f.name, values: r.values.map(v => Math.round(v * 1000) / 1000) } });
+      }
+    };
+    reader.readAsText(f);
+  };
+  const generator = data.generatorInstalled === "yes";
+  const inp = (() => { try { return normalizeInputsForTest(data); } catch (e) { return null; } })();
+  const litres = inp && inp.electricity.generatorLitres;
+  const cellInput = (r, key, testId, width, type = "number") => h(Input, {
+    type: type,
+    value: r[key] ?? "",
+    onChange: v => setRow(r.id, { [key]: v }),
+    "aria-label": t({ name: "otherUseName", count: "otherUseCount", watts: "otherUseWatts", hours: "otherUseHours" }[key], lang),
+    "data-testid": testId,
+    style: { width: width, padding: "8px 8px" }
+  });
+  return h(Card, {
+    testId: "other-use"
+  }, h(Label, {
+    optional: true,
+    lang: lang,
+    sub: t("otherUseSub", lang)
+  }, t("otherUseTitle", lang)), h("div", {
+    style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }
+  }, [["", "otherUseNone"], ["file", "otherUseFileOpt"], ["estimate", "otherUseEstimateOpt"]].map(([m, key]) => h(Button, {
+    key: m || "none",
+    onClick: () => onChange({ otherUseMode: m }),
+    variant: mode === m ? "primary" : "secondary",
+    testId: "other-use-" + (m || "none")
+  }, t(key, lang)))), mode === "file" && h(SubFields, null, h("div", { style: SUBTEXT }, t("otherUseFileHelp", lang)), h("input", {
+    type: "file",
+    accept: ".csv,.txt,text/csv,text/plain",
+    onChange: readFile,
+    "aria-label": t("otherUseFileOpt", lang),
+    "data-testid": "other-use-upload"
+  }), fileError ? h("div", {
+    "data-testid": "other-use-error",
+    style: { ...SUBTEXT, color: colors.danger }
+  }, fileError) : data.otherUseFile && data.otherUseFile.values && preview && h("div", {
+    "data-testid": "other-use-file-ok",
+    style: { ...SUBTEXT, color: colors.success }
+  }, "✓ ", t("otherUseFileOk", lang, data.otherUseFile.name, n(data.otherUseFile.values.length), n(preview.annualKWh), fmt(preview.peakKW)))), mode === "estimate" && h(SubFields, null, data.gridConnected === "yes" && h(NumberField, {
+    label: t("otherUseGridKWh", lang),
+    value: data.otherGridKWh,
+    onChange: v => onChange({ otherGridKWh: v }),
+    optional: true,
+    testId: "other-grid-kwh",
+    lang: lang
+  }), generator && litres > 0 && h("div", {
+    "data-testid": "other-generator",
+    style: { ...SUBTEXT, marginTop: 10 }
+  }, t("otherUseGenerator", lang, n(litres), n(litres * ASSUMPTIONS.GENERATOR_KWH_PER_L))), h("div", { style: SUBTEXT }, t("otherUseBillsHelp", lang)), h("div", {
+    style: { fontSize: 14, fontWeight: 600, marginTop: 14 }
+  }, t("otherUseAppliancesTitle", lang)), rows.map(r => h("div", {
+    key: r.id,
+    "data-testid": "appliance-" + r.id,
+    style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 8 }
+  }, cellInput(r, "name", "appliance-name-" + r.id, 150, "text"), cellInput(r, "count", "appliance-count-" + r.id, 70), h("span", { style: { fontSize: 13 } }, "\xD7"), cellInput(r, "watts", "appliance-watts-" + r.id, 80), h("span", { style: { fontSize: 13 } }, "W,"), cellInput(r, "hours", "appliance-hours-" + r.id, 70), h("span", { style: { fontSize: 13 } }, "h"), h(Select, {
+    value: r.when || "day",
+    label: t("otherUseWhen", lang),
+    onChange: v => setRow(r.id, { when: v }),
+    style: { width: "auto", flex: "1 1 160px", padding: "8px 8px" },
+    options: OTHER_USE_WHEN.map(w => ({ value: w, label: t("otherWhen_" + w, lang) }))
+  }), h("button", {
+    type: "button",
+    "data-testid": "appliance-remove-" + r.id,
+    onClick: () => onChange({ otherAppliances: rows.filter(x => x.id !== r.id) }),
+    style: { background: "none", border: "none", color: colors.danger, textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit", fontSize: 13 }
+  }, t("otherUseRemove", lang)))), rows.length > 0 && h("div", { style: { ...SUBTEXT, marginTop: 6 } }, [t("otherUseName", lang), t("otherUseCount", lang), t("otherUseWatts", lang), t("otherUseHours", lang), t("otherUseWhen", lang)].join(" \xB7 ")), h("div", { style: { marginTop: 8 } }, h(Button, {
+    onClick: () => onChange({ otherAppliances: [...rows, { id: "a" + (rows.reduce((m, r) => Math.max(m, Number(String(r.id).slice(1)) || 0), 0) + 1), name: "", count: "", watts: "", hours: "", when: "day" }] }),
+    variant: "secondary",
+    testId: "appliance-add"
+  }, t("otherUseAdd", lang))), h("div", {
+    "data-testid": "other-use-result",
+    style: { fontSize: 14, marginTop: 12, color: preview ? colors.success : colors.textSecondary, fontWeight: preview ? 600 : 400 }
+  }, preview ? "✓ " + t("otherUseResult", lang, n(preview.annualKWh), fmt(preview.peakKW)) : t("otherUseNoResult", lang))));
 }
 // The school's pots: size, number and material. Only magnetic pots work on induction.
 function PotList({
