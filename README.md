@@ -1,6 +1,6 @@
 # Solar Cooking Solution Finder ☀️🍳
 
-Screening tool for school administrators in Kenya and Tanzania to compare solar cooking solutions (Scheffler solar thermal, PV + battery, PV + LPG) against what the school spends on fuel today, using the same metrics for each.
+Screening tool for school administrators in Kenya and Tanzania to compare solar cooking solutions (Scheffler solar thermal, and solar PV with a chosen share of the energy: full coverage with battery, or part solar with LPG backup) against what the school spends on fuel today, using the same metrics for each.
 
 **Live tool:** https://erwinjason-design.github.io/solar-solution-finder/
 
@@ -8,7 +8,7 @@ Screening tool for school administrators in Kenya and Tanzania to compare solar 
 
 ## Use it
 
-Open `index.html` in any browser. It is a single file with everything inside (React included), so it works offline, from a USB stick, or from GitHub Pages. Only the font is loaded from the internet, and the page falls back to the system font without it.
+Open `index.html` in any browser. It is a single file with everything inside (React included), so it works offline, from a USB stick, or from GitHub Pages. Only the font and, when the school's coordinates are entered, live NASA irradiation are loaded from the internet. Without a connection the page uses the system font and the built-in NASA values.
 
 ## Change it
 
@@ -22,16 +22,18 @@ npm test              # calculation tests
 | Folder / file | What is in it |
 |---|---|
 | `src/engine/assumptions.js` | **Every number the calculations use** (prices, lifetimes, factors). Change values here. |
-| `src/engine/data.js` | Foods, regions and their sunshine, currencies, meal times |
+| `src/engine/data.js` | Foods, currencies, meal times, vendors |
+| `src/data/` | Built-in NASA solar irradiation per county/region and simplified official outlines (see `docs/data-sources.md`) |
+| `src/engine/location.js` | Coordinates → county/region, monthly irradiation helpers |
 | `src/engine/calculate.js` | The calculations: clean inputs → demand → cost and CO2 → size and cost each option → rank |
 | `src/engine/recommendation.js` | The recommendation paragraph |
 | `src/i18n.js` | All English and Swahili text |
-| `src/ui/` | The screens: `steps.js` (questions), `results.js`, `components.js`, `app.js`, `theme.js` |
+| `src/ui/` | The screens: `steps.js` (questions), `results.js`, `components.js`, `app.js`, `theme.js`; `nasa.js` fetches live NASA data |
 | `src/export.js`, `src/content-tips.js` | Copy / WhatsApp summary, cooking tips |
 | `src/shell.html` | Page template that `build.mjs` fills in |
 | `vendor/` | React 18.2.0 (MIT licence) |
 | `tests/` | `engine.test.js` (calculations), `e2e.cjs` (clicks through the real page in a browser) |
-| `docs/` | Project spec, decision tree, assumptions register (current versions) |
+| `docs/` | Project spec, decision tree, assumptions register, data sources (current versions) |
 | `archive/` | Older versions of the app and documents, kept for reference |
 
 ### Browser test
@@ -55,3 +57,5 @@ It fills in the form on desktop and phone sizes, in English and Swahili, with aw
 ## Licence
 
 CC BY-NC 4.0, see `LICENSE.txt`. © 2026 Jason Erwin and contributors. React is © Meta Platforms, Inc., MIT licence (`vendor/REACT-LICENSE.txt`).
+
+Data: solar irradiation from the NASA Langley Research Center (LaRC) POWER Project, funded through the NASA Earth Science/Applied Science Program. Boundaries from geoBoundaries (Runfola et al. 2020, PLOS ONE 15(4): e0231866): Kenya ADM1 public domain (RCMRD), Tanzania ADM1 CC BY 4.0 (Tanzania National Bureau of Statistics), simplified and corrected as described in `docs/data-sources.md`.

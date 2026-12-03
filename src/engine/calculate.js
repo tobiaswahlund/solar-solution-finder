@@ -29,9 +29,29 @@ function positiveOr(value, fallback, max) {
   return n >= 1 ? Math.min(max, n) : fallback;
 }
 
+// Cooking start/end per meal in hours (0–24). Missing or impossible times use the defaults.
+function normalizeMealTimes(rawTimes) {
+  const out = {};
+  for (const [m, def] of Object.entries(MEAL_TIMES)) {
+    const r = rawTimes && rawTimes[m];
+    const start = r ? toNumber(r.start, NaN) : NaN;
+    const end = r ? toNumber(r.end, NaN) : NaN;
+    out[m] = start >= 0 && end <= 24 && end > start ? { start, end } : { start: def.start, end: def.end };
+  }
+  return out;
+}
+
+// Solar if at least half the cooking time falls inside the sunshine window
+function isSolarMeal(times) {
+  const A = ASSUMPTIONS;
+  const overlap = Math.max(0, Math.min(times.end, A.SOLAR_WINDOW_END) - Math.max(times.start, A.SOLAR_WINDOW_START));
+  return overlap >= (times.end - times.start) * A.SOLAR_MEAL_MIN_SHARE;
+}
+
 function normalizeInputs(raw) {
   const A = ASSUMPTIONS;
-  const country = CURRENCY[raw.country] ? raw.country : "kenya";
+  const country = COUNTRY_CURRENCY[raw.country] ? raw.country : "kenya";
+  const currency = CURRENCIES.includes(raw.currency) ? raw.currency : COUNTRY_CURRENCY[country];
   const schoolType = SCHOOL_TYPE_DEFAULTS[raw.schoolType] ? raw.schoolType : "boarding";
   const defaults = SCHOOL_TYPE_DEFAULTS[schoolType];
   const studentCount = Math.max(0, Math.round(toNumber(raw.studentCount, 0)));
@@ -40,6 +60,8 @@ function normalizeInputs(raw) {
     ? Math.round(studentCount * A.STAFF_DEFAULT_FRACTION)
     : Math.max(0, Math.round(staffRaw));
 
+  const availableSpace = Math.max(0, toNumber(raw.availableSpace, 0));
+  const shade = normalizeShading(raw, availableSpace);
   let fuelTypes = Array.isArray(raw.fuelTypes) ? raw.fuelTypes.filter(f => FUELS.includes(f)) : [];
   if (fuelTypes.length === 0) {
     if (raw.fuelType === "mixed") fuelTypes = ["lpg", "firewood"];
@@ -48,29 +70,224 @@ function normalizeInputs(raw) {
   }
   fuelTypes = [...new Set(fuelTypes)];
 
-  const regionGhi = REGION_GHI[country][raw.region];
+  // Solar irradiation: live NASA values for the school's coordinates when the UI
+  // fetched them, otherwise the built-in county/region average, otherwise the country mean.
+  const region = regionsFor(country).includes(raw.region) ? raw.region : "";
+  const live = raw.irradiance && isValidMonthly(raw.irradiance.monthly) ? raw.irradiance : null;
+  const monthly = live ? live.monthly.slice() : (regionMonthly(country, region) || countryMonthly(country));
+  const worst = worstMonth(monthly);
+  const irradiance = {
+    monthly,
+    annual: annualFromMonthly(monthly),
+    worst: worst.value,
+    worstMonth: worst.month,
+    source: live ? "live" : region ? "region" : "country",
+    startYear: live && live.startYear ? live.startYear : IRRADIANCE_PERIOD.start,
+    endYear: live && live.endYear ? live.endYear : IRRADIANCE_PERIOD.end
+  };
+  const meals = Object.keys(MEAL_TIMES).filter(m => (raw.meals || []).includes(m));
+  // PV coverage: one or more levels to compare side by side (pvCoverages), the first is the main one
+  const coverageOf = v => clamp(Math.round(toNumber(v, A.PV_DEFAULT_COVERAGE)) || A.PV_DEFAULT_COVERAGE, A.PV_MIN_COVERAGE, 100);
+  const pvCoverages = Array.isArray(raw.pvCoverages) && raw.pvCoverages.length > 0
+    ? [...new Set(raw.pvCoverages.map(coverageOf))]
+    : [coverageOf(raw.pvCoverage)];
   return {
     ...raw,
     country,
-    region: raw.region || "",
-    ghi: toNumber(raw.ghi, regionGhi !== undefined ? regionGhi : REGION_GHI[country].Other),
+    region,
+    irradiance,
+    ghi: irradiance.annual,
     schoolType,
     studentCount,
     staffCount,
     attendanceRate: positiveOr(raw.attendanceRate, defaults.attendanceRate, 100),
-    meals: Object.keys(MEAL_TIMES).filter(m => (raw.meals || []).includes(m)),
-    foods: (raw.foods || []).filter(f => FOOD_ENERGY[f]),
-    daysPerWeek: positiveOr(raw.daysPerWeek, defaults.daysPerWeek, 7),
-    schoolWeeks: positiveOr(raw.schoolWeeks, A.DEFAULT_SCHOOL_WEEKS, 52),
-    availableSpace: Math.max(0, toNumber(raw.availableSpace, 0)),
-    shading: ["yes", "partial", "no"].includes(raw.shading) ? raw.shading : "partial",
+    // Share of students who board: 100% boarding school, 0% day school, entered for mixed
+    boardingShare: schoolType === "boarding" ? 100 : schoolType === "day" ? 0
+      : clamp(Math.round(toNumber(raw.boardingShare, A.DEFAULT_BOARDING_SHARE)), 0, 100),
+    pvCoverage: pvCoverages[0],
+    pvCoverages,
+    meals,
+    mealTimes: normalizeMealTimes(raw.mealTimes),
+    ...normalizeDishes(raw, meals, defaults.daysPerWeek),
+    daysPerWeek: defaults.daysPerWeek, // set by the school type, not asked
+    // School weeks: typed by the school, or (blank) the national school calendar
+    ...(cal => {
+      const typed = toNumber(raw.schoolWeeks, null);
+      return typed > 0
+        ? { schoolWeeks: Math.min(52, typed), weeksFromCalendar: false, calendar: cal }
+        : { schoolWeeks: cal.weeks, weeksFromCalendar: true, calendar: cal };
+    })(calendarSummary(country)),
+    availableSpace,
+    ...shade,
+    currency,
     monthlyFuelCost: Math.max(0, toNumber(raw.monthlyFuelCost, 0)),
+    // Spend per fuel (optional), in the chosen currency; blank = unknown
+    fuelCosts: Object.fromEntries(fuelTypes.map(f => [f, Math.max(0, toNumber(raw.fuelCosts && raw.fuelCosts[f], 0))])),
     fuelTypes,
     fuelType: fuelTypes.length > 1 ? "mixed" : fuelTypes[0],
     lpgCylinders: fuelTypes.includes("lpg") ? Math.max(0, toNumber(raw.lpgCylinders, 0)) : 0,
-    biomassKg: fuelTypes.some(f => f === "firewood" || f === "charcoal") ? Math.max(0, toNumber(raw.biomassKg, 0)) : 0,
+    lpgCylinderKg: A.LPG_CYLINDER_SIZES_KG.includes(Number(raw.lpgCylinderKg)) ? Number(raw.lpgCylinderKg) : (A.LPG_CYLINDER_KG_BY_COUNTRY[country] || A.LPG_CYLINDER_KG),
+    ...normalizeBiomassKg(raw, fuelTypes),
     potMaterial: raw.potMaterial || "aluminum",
-    electricalNeeds: raw.electricalNeeds || "some"
+    pots: normalizePots(raw.pots),
+    electricity: normalizeElectricity(raw, country, currency)
+  };
+}
+
+// --- Dishes: main meals (lunch, dinner) and light meals (breakfast, teas) are planned separately ---
+
+// Meals per week in a group: the group's chosen meals × serving days
+function mealsPerWeek(meals, group, daysPerWeek) {
+  return meals.filter(m => MEAL_TIMES[m].main === (group === "main")).length * daysPerWeek;
+}
+
+// n split as evenly as possible over k dishes, the remainder on the first dishes
+function evenSplit(n, k) {
+  return Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+}
+
+function normalizeDishGroup(foodsRaw, timesRaw, percentRaw, needed) {
+  const foods = [...new Set((foodsRaw || []).filter(f => FOOD_ENERGY[f]))];
+  const evenTimes = evenSplit(needed, foods.length);
+  const evenPercent = evenSplit(100, foods.length);
+  const read = (src, f, fallback, max) => {
+    const v = src && src[f];
+    return clamp(Math.round(toNumber(v, fallback)), 0, max);
+  };
+  // One dish covers every meal of the group by definition
+  const times = Object.fromEntries(foods.map((f, i) => [f,
+    foods.length === 1 ? needed : read(timesRaw, f, evenTimes[i], Math.max(needed, 0))]));
+  const percent = Object.fromEntries(foods.map((f, i) => [f,
+    foods.length === 1 ? 100 : read(percentRaw, f, evenPercent[i], 100)]));
+  return { foods, times, percent };
+}
+
+function normalizeDishes(raw, meals, daysPerWeek) {
+  // Older saved inputs had one food list for all meals: it becomes the main-meal list
+  const mainFoods = raw.mainFoods || raw.foods;
+  const mainTimes = raw.mainFoodTimes || raw.foodTimesPerWeek;
+  const main = normalizeDishGroup(mainFoods, mainTimes, raw.mainFoodPercent, mealsPerWeek(meals, "main", daysPerWeek));
+  const light = normalizeDishGroup(raw.lightFoods, raw.lightFoodTimes, raw.lightFoodPercent, mealsPerWeek(meals, "light", daysPerWeek));
+  return {
+    dishShareMode: raw.dishShareMode === "percent" ? "percent" : "times",
+    mainFoods: main.foods, mainFoodTimes: main.times, mainFoodPercent: main.percent,
+    lightFoods: light.foods, lightFoodTimes: light.times, lightFoodPercent: light.percent,
+    foods: [...new Set([...main.foods, ...light.foods])]
+  };
+}
+
+// Does each group's split add up exactly (times = meals per week, or 100%)?
+// Returns { main, light }, each { needed, total, ok, unit } or null when the group has no meals.
+function checkDishPlan(inp) {
+  const out = {};
+  for (const group of ["main", "light"]) {
+    const needed = mealsPerWeek(inp.meals, group, inp.daysPerWeek);
+    if (needed === 0) { out[group] = null; continue; }
+    const foods = inp[group + "Foods"];
+    const percent = inp.dishShareMode === "percent";
+    const values = inp[group + (percent ? "FoodPercent" : "FoodTimes")];
+    const target = percent ? 100 : needed;
+    const total = foods.reduce((s, f) => s + values[f], 0);
+    out[group] = { needed, target, total, unit: percent ? "percent" : "times", hasFoods: foods.length > 0,
+      ok: foods.length > 0 && total === target };
+  }
+  return out;
+}
+
+function dishPlanOk(inp) {
+  const c = checkDishPlan(inp);
+  return (!c.main || c.main.ok) && (!c.light || c.light.ok);
+}
+
+// Weighted energy factor of one group's dishes; 1.0 when no dish is chosen
+function groupEnergyMultiplier(inp, group) {
+  const foods = inp[group + "Foods"];
+  if (foods.length === 0) return 1.0;
+  const values = inp[group + (inp.dishShareMode === "percent" ? "FoodPercent" : "FoodTimes")];
+  const total = foods.reduce((s, f) => s + values[f], 0);
+  if (total <= 0) return foods.reduce((s, f) => s + FOOD_ENERGY[f].intensity, 0) / foods.length;
+  return foods.reduce((s, f) => s + FOOD_ENERGY[f].intensity * values[f], 0) / total;
+}
+
+// --- Shade: is any of the space shaded, and if so how much is unshaded ---
+
+function normalizeShading(raw, availableSpace) {
+  let shadedAny = raw.shadedAny === "yes" || raw.shadedAny === "no" ? raw.shadedAny : null;
+  let unshaded = toNumber(raw.unshadedSpace, null);
+  // Older saved inputs: unshaded / partially / mostly shaded
+  if (!shadedAny && raw.shading) {
+    shadedAny = raw.shading === "yes" ? "no" : "yes";
+    if (unshaded === null) unshaded = raw.shading === "no" ? 0 : availableSpace;
+  }
+  if (!shadedAny) shadedAny = "no";
+  const unshadedSpace = shadedAny === "yes" ? clamp(unshaded === null ? 0 : unshaded, 0, availableSpace) : availableSpace;
+  return { shadedAny, unshadedSpace, usableSpace: unshadedSpace };
+}
+
+// Firewood and charcoal have separate quantities (older inputs had one biomassKg)
+function normalizeBiomassKg(raw, fuelTypes) {
+  const has = f => fuelTypes.includes(f);
+  let firewoodKg = toNumber(raw.firewoodKg, null), charcoalKg = toNumber(raw.charcoalKg, null);
+  const old = toNumber(raw.biomassKg, null);
+  if (firewoodKg === null && charcoalKg === null && old !== null) {
+    if (has("firewood")) firewoodKg = old; else charcoalKg = old;
+  }
+  return {
+    firewoodKg: has("firewood") ? Math.max(0, firewoodKg || 0) : 0,
+    charcoalKg: has("charcoal") ? Math.max(0, charcoalKg || 0) : 0
+  };
+}
+
+// --- Electricity: grid connection, reliability, price, installed solar and batteries ---
+
+const BATTERY_TYPES = ["lead_flooded", "lead_agm", "lifepo4", "li_other", "other", "unknown"];
+
+function normalizeElectricity(raw, country, currency) {
+  const A = ASSUMPTIONS;
+  let grid = raw.gridConnected === "yes" || raw.gridConnected === "no" ? raw.gridConnected : null;
+  let outageDays = toNumber(raw.outageDays, null);
+  // Older saved inputs: map the single "how well served" answer
+  if (!grid && raw.electricalNeeds) {
+    grid = raw.electricalNeeds === "none" ? "no" : "yes";
+    if (outageDays === null && raw.electricalNeeds === "poor") outageDays = 10;
+  }
+  const solar = raw.solarInstalled === "yes" ? "yes" : raw.solarInstalled === "no" ? "no" : null;
+  const def = electricityDefault(country);
+  const defaultPrice = def.price === null ? null : convertAmount(def.price, COUNTRY_CURRENCY[country], currency || COUNTRY_CURRENCY[country]);
+  const price = toNumber(raw.gridPrice, null);
+  const gridConnected = grid === "yes";
+  const days = gridConnected && outageDays !== null ? clamp(Math.round(outageDays), 0, 31) : null;
+  const hasSolar = solar === "yes";
+  const battery = raw.batteryInstalled === "yes" ? "yes" : raw.batteryInstalled === "no" ? "no" : null;
+  const optionalNumber = v => { const n = toNumber(v, null); return n !== null && n >= 0 ? n : null; };
+  const generator = raw.generatorInstalled === "yes" ? "yes" : raw.generatorInstalled === "no" ? "no" : null;
+  const generatorLitres = generator === "yes" ? optionalNumber(raw.generatorLitres) : null;
+  return {
+    gridConnected: grid,
+    outageDays: days,
+    outageHours: gridConnected ? (h => h !== null && h > 0 ? Math.min(24, h) : null)(toNumber(raw.outageHours, null)) : null,
+    pricePerKWh: price !== null && price > 0 ? price : defaultPrice, // null = unknown
+    priceIsDefault: !(price !== null && price > 0),
+    solarInstalled: solar,
+    defaultPricePerKWh: defaultPrice,
+    priceSource: def,
+    solarKW: hasSolar ? Math.max(0, Math.min(A.MAX_INSTALLED_SOLAR_KW, toNumber(raw.solarKW, 0))) : 0,
+    solarPanels: hasSolar ? optionalNumber(raw.solarPanels) : null,
+    solarPanelArea: hasSolar ? optionalNumber(raw.solarPanelArea) : null,
+    solarRoofFree: hasSolar ? optionalNumber(raw.solarRoofFree) : null,
+    batteryInstalled: battery,
+    batteryKWh: battery === "yes" ? Math.max(0, Math.min(A.MAX_INSTALLED_SOLAR_KW, toNumber(raw.batteryKWh, 0))) : 0,
+    batteryType: battery === "yes" && BATTERY_TYPES.includes(raw.batteryType) ? raw.batteryType : null,
+    batteryNotes: battery === "yes" && typeof raw.batteryNotes === "string" ? raw.batteryNotes.slice(0, 1000) : "",
+    // Diesel generator: monthly fuel spend (required when yes), litres optional. Not part of
+    // the cooking baseline; its CO2 is shown on its own when litres are entered.
+    generatorInstalled: generator,
+    generatorFuelCost: generator === "yes" ? Math.max(0, toNumber(raw.generatorFuelCost, 0)) : 0,
+    generatorLitres,
+    generatorCO2PerMonth: generatorLitres ? Math.round(generatorLitres * A.DIESEL_CO2_KG_PER_L) : null,
+    // Lights, computers and pumps lack a reliable supply: no grid and no solar,
+    // or a grid that is often down and no solar to fall back on
+    unmetNeeds: !hasSolar && (grid === "no" || (gridConnected && days !== null && days >= A.UNRELIABLE_GRID_OUTAGE_DAYS))
   };
 }
 
@@ -78,55 +295,105 @@ function normalizeInputs(raw) {
 
 function calculateDemand(inp) {
   const A = ASSUMPTIONS;
-  const totalDiners = Math.round((inp.studentCount + inp.staffCount) * (inp.attendanceRate / 100));
+  // Boarders (and the same share of staff) eat every serving day; day students and
+  // their share of staff eat at the attendance rate. In a mixed school day students
+  // eat on weekdays only.
+  const people = inp.studentCount + inp.staffCount;
+  const boarders = people * inp.boardingShare / 100;
+  const dayEaters = people * (1 - inp.boardingShare / 100) * inp.attendanceRate / 100;
+  const dayEaterDays = inp.schoolType === "mixed" ? A.DAY_STUDENT_DAYS : inp.daysPerWeek;
+  const totalDiners = Math.round(boarders + dayEaters); // on a weekday; used for sizing
+  // From the calendar: boarders every day in session, day students on weekdays in session
+  const cal = inp.calendar;
+  const daysIn = perWeek => perWeek >= 7 ? cal.sessionDays : cal.sessionWeekdays;
+  const dinerDaysPerYear = inp.weeksFromCalendar
+    ? boarders * daysIn(inp.daysPerWeek) + dayEaters * daysIn(dayEaterDays)
+    : (boarders * inp.daysPerWeek + dayEaters * dayEaterDays) * inp.schoolWeeks;
 
-  // Average energy multiplier of the foods cooked
-  const energyMultiplier = inp.foods.length > 0
-    ? inp.foods.reduce((sum, f) => sum + FOOD_ENERGY[f].intensity, 0) / inp.foods.length
-    : 1.0;
+  // Each main meal = 50% of the lunch+supper baseline, each light meal = 10%,
+  // scaled by the weighted energy factor of the dishes served at that kind of meal
+  const mainMult = groupEnergyMultiplier(inp, "main");
+  const lightMult = groupEnergyMultiplier(inp, "light");
+  const mainCount = inp.meals.filter(m => MEAL_TIMES[m].main).length;
+  const lightCount = inp.meals.length - mainCount;
+  let mealScaleFactor = mainCount * A.MAIN_MEAL_SCALE * mainMult + lightCount * A.LIGHT_MEAL_SCALE * lightMult;
+  if (inp.meals.length === 0) mealScaleFactor = mainMult;
 
-  // Each main meal = 50% of the lunch+supper baseline, each light meal = 10%
-  let mealScaleFactor = inp.meals.reduce(
-    (sum, m) => sum + (MEAL_TIMES[m].main ? A.MAIN_MEAL_SCALE : A.LIGHT_MEAL_SCALE), 0);
-  if (mealScaleFactor === 0) mealScaleFactor = 1;
-
-  const dailyEnergyTotal = totalDiners * A.USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ * mealScaleFactor * energyMultiplier;
-  const schoolDaysPerYear = inp.daysPerWeek * inp.schoolWeeks;
+  const schoolMonths = (inp.weeksFromCalendar ? cal.sessionDays : inp.schoolWeeks * 7) / 30;
+  // Heat per person and day: from the school's own fuel when every fuel has an amount,
+  // otherwise the literature baseline (3.0 MJ for lunch + supper). The dish and meal
+  // factors only share it out between meals.
+  const fuelHeat = usefulHeatFromFuel(inp);
+  const dinerDaysPerMonth = schoolMonths > 0 ? dinerDaysPerYear / schoolMonths : 0;
+  // Amounts estimated from typical prices are not the school's own: then the standard value is used
+  const fromFuel = !inp.fuelAmountsEstimated && fuelHeat !== null && dinerDaysPerMonth > 0 && mealScaleFactor > 0;
+  const baseEnergyMJ = fromFuel ? fuelHeat / dinerDaysPerMonth / mealScaleFactor : A.USEFUL_ENERGY_PER_STUDENT_PER_DAY_MJ;
+  const energyPerDinerMJ = baseEnergyMJ * mealScaleFactor;
+  const dailyEnergyTotal = totalDiners * energyPerDinerMJ;
+  const schoolDaysPerYear = inp.weeksFromCalendar ? daysIn(inp.daysPerWeek) : inp.daysPerWeek * inp.schoolWeeks;
   return {
+    baseEnergyMJ, // MJ of heat per person-day before meal and dish factors
+    energyPerDinerMJ, // MJ of heat per person and day
+    energySource: fromFuel ? "fuel" : "default",
+    monthlyHeatMJ: fuelHeat,
     totalDiners,
     dailyEnergyTotal, // MJ useful heat per day
     dailyEnergyKWh: dailyEnergyTotal / 3.6,
     schoolDaysPerYear,
-    schoolMonths: inp.schoolWeeks * 7 / 30, // ~8.87 for 38 weeks
-    annualMeals: totalDiners * inp.meals.length * schoolDaysPerYear,
-    annualEnergy: dailyEnergyTotal * schoolDaysPerYear
+    schoolMonths, // ~8.87 for 38 weeks
+    annualMeals: Math.round(dinerDaysPerYear) * inp.meals.length,
+    annualEnergy: dinerDaysPerYear * energyPerDinerMJ
   };
 }
 
-// --- Baseline CO2: each fuel gets an equal share of the spend unless a quantity was entered ---
+// --- Baseline CO2 ---
+// From the quantities the school enters: LPG cylinders, kg of firewood and charcoal, and for
+// electric cooking the spend on electricity ÷ the grid price. Nothing is estimated from prices
+// the program would have to guess; a fuel without an amount is listed in co2Missing.
+
+// Heat that reaches the pots in a month (MJ), from the amounts entered; null when a fuel has none
+function usefulHeatFromFuel(inp) {
+  const A = ASSUMPTIONS, eff = A.STOVE_EFFICIENCY;
+  const spend = fuelSpendShares(inp);
+  let mj = 0;
+  for (const f of inp.fuelTypes) {
+    let fuelMJ = 0;
+    if (f === "lpg") fuelMJ = inp.lpgCylinders * inp.lpgCylinderKg * A.LPG_MJ_PER_KG;
+    if (f === "firewood") fuelMJ = inp.firewoodKg * A.FIREWOOD_MJ_PER_KG;
+    if (f === "charcoal") fuelMJ = inp.charcoalKg * A.CHARCOAL_MJ_PER_KG;
+    if (f === "electric") {
+      const price = inp.electricity.pricePerKWh;
+      fuelMJ = price > 0 ? spend.electric / price * 3.6 : 0;
+    }
+    if (!(fuelMJ > 0)) return null;
+    mj += fuelMJ * eff[f];
+  }
+  return mj;
+}
+
+function fuelSpendShares(inp) {
+  const entered = inp.fuelTypes.filter(f => inp.fuelCosts[f] > 0);
+  const rest = inp.fuelTypes.filter(f => !(inp.fuelCosts[f] > 0));
+  const left = Math.max(0, inp.monthlyFuelCost - entered.reduce((s, f) => s + inp.fuelCosts[f], 0));
+  return Object.fromEntries(inp.fuelTypes.map(f => [f, inp.fuelCosts[f] > 0 ? inp.fuelCosts[f] : left / rest.length]));
+}
 
 function calculateBaselineCO2(inp, schoolMonths) {
   const A = ASSUMPTIONS;
-  const c = inp.country;
-  const spendShare = inp.monthlyFuelCost / inp.fuelTypes.length;
-  const biomassFuels = inp.fuelTypes.filter(f => f === "firewood" || f === "charcoal");
+  const spend = fuelSpendShares(inp);
+  const missing = [];
   let monthlyCO2 = 0;
-
-  if (inp.fuelTypes.includes("lpg")) {
-    const lpgPricePerKg = A.LPG_CYLINDER_PRICE[c] / A.LPG_CYLINDER_KG;
-    const lpgKg = inp.lpgCylinders > 0 ? inp.lpgCylinders * A.LPG_CYLINDER_KG : spendShare / lpgPricePerKg;
-    monthlyCO2 += lpgKg * A.LPG_CO2_KG_PER_KG;
-  }
-  if (biomassFuels.length > 0) {
-    const biomassKg = inp.biomassKg > 0
-      ? inp.biomassKg
-      : spendShare * biomassFuels.length / A.BIOMASS_PRICE_PER_KG[c];
-    monthlyCO2 += biomassKg * A.BIOMASS_CO2_KG_PER_KG;
-  }
+  const add = (fuel, amount, factor) => {
+    if (amount > 0) monthlyCO2 += amount * factor; else missing.push(fuel);
+  };
+  if (inp.fuelTypes.includes("lpg")) add("lpg", inp.lpgCylinders * inp.lpgCylinderKg, A.LPG_CO2_KG_PER_KG);
+  if (inp.fuelTypes.includes("firewood")) add("firewood", inp.firewoodKg, A.FIREWOOD_CO2_KG_PER_KG);
+  if (inp.fuelTypes.includes("charcoal")) add("charcoal", inp.charcoalKg, A.CHARCOAL_CO2_KG_PER_KG);
   if (inp.fuelTypes.includes("electric")) {
-    monthlyCO2 += spendShare / A.ELECTRICITY_PRICE_PER_KWH[c] * A.GRID_CO2_KG_PER_KWH;
+    const price = inp.electricity.pricePerKWh;
+    add("electric", price > 0 ? spend.electric / price : 0, A.GRID_CO2_KG_PER_KWH[inp.country] || A.GRID_CO2_KG_PER_KWH.kenya);
   }
-  return monthlyCO2 * schoolMonths;
+  return { annual: monthlyCO2 * schoolMonths, missing };
 }
 
 // --- Shared economics ---
@@ -168,7 +435,7 @@ function calculateScheffler(inp, demand, baseline, curr) {
   // Sized for lunch + supper only; breakfast comes from LPG backup, not extra dishes.
   const dishes = Math.max(A.MIN_SCHEFFLER_DISHES, Math.ceil(demand.totalDiners / A.STUDENTS_PER_DISH_LUNCH_SUPPER));
   const spaceRequired = Math.round(dishes * A.SCHEFFLER_DISH_AREA_M2 * A.SCHEFFLER_SPACING_FACTOR);
-  const spaceShortfall = Math.max(0, spaceRequired - inp.availableSpace);
+  const spaceShortfall = Math.max(0, spaceRequired - inp.usableSpace);
   const solarFraction = schefflerSolarFraction(inp.meals);
 
   const capex = kesToLocal(dishes * (A.SCHEFFLER_DISH_COST_KES + A.SCHEFFLER_INSTALL_PER_DISH_KES) + A.SCHEFFLER_KITCHEN_MODS_KES, curr);
@@ -183,8 +450,8 @@ function calculateScheffler(inp, demand, baseline, curr) {
 
   return {
     id: "scheffler_lpg",
-    // Partial shade, or less room than the dishes need, needs a site visit to confirm.
-    conditional: inp.shading === "partial" || spaceShortfall > 0,
+    // Less unshaded room than the dishes need: a site visit must confirm
+    conditional: spaceShortfall > 0,
     requiresInduction: false,
     capex: Math.round(capex),
     costPerMeal: econ.costPerMeal,
@@ -203,21 +470,29 @@ function calculateScheffler(inp, demand, baseline, curr) {
   };
 }
 
-// --- Solutions 2 & 3: solar PV + induction (with big battery, or with LPG backup) ---
+// --- Solution 2: solar PV + induction, covering the chosen share of cooking energy ---
+// coverage 100%: PV + battery, no gas; array sized for the least sunny month.
+// coverage < 100%: PV + battery with LPG for the rest; array sized on the annual average.
 
-function calculatePV(variant, inp, demand, baseline, curr) {
+function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCoverage) {
   const A = ASSUMPTIONS;
-  const isBattery = variant === "pv_battery";
+  const coverage = coveragePercent / 100;
+  const full = coverage >= 1;
   const kwh = demand.dailyEnergyKWh;
+  const sizingIrradiance = full ? inp.irradiance.worst : inp.irradiance.annual;
 
-  const pvShare = isBattery ? 1 : A.PV_LPG_PV_SHARE;
-  const pvKW = Math.ceil(kwh * pvShare / (inp.ghi * A.PV_DERATE));
-  const batteryKWh = Math.ceil(kwh * (isBattery ? A.PV_BATTERY_STORAGE_SHARE : A.PV_LPG_STORAGE_SHARE));
+  const pvKW = Math.ceil(kwh * coverage / (sizingIrradiance * A.PV_DERATE));
+  const batteryKWh = Math.ceil(kwh * coverage * A.PV_BATTERY_STORAGE_SHARE);
   const inverterKW = Math.ceil(pvKW * A.INVERTER_OVERSIZE);
+  // Panels can also go on roofs, so too little unshaded ground only flags the option
+  const pvSpaceRequired = Math.round(pvKW * A.PV_GROUND_M2_PER_KW);
+  const pvSpaceAvailable = inp.usableSpace + (inp.electricity.solarRoofFree || 0);
+  const pvSpaceShortfall = Math.max(0, pvSpaceRequired - pvSpaceAvailable);
 
   const inductionBurners = Math.max(A.MIN_INDUCTION_BURNERS,
     Math.ceil(demand.totalDiners / 200) * A.INDUCTION_BURNERS_PER_200_STUDENTS);
-  const needNewCookware = !POT_MATERIALS_INDUCTION_OK.includes(inp.potMaterial);
+  // Pots: from the pot list (or the older single answer), see inductionKitchen
+  const needNewCookware = inductionKitchen(inp).needNewPots;
   const cookwareSets = Math.ceil(demand.totalDiners / A.DINERS_PER_COOKWARE_SET);
 
   // All component prices in KES, converted once below
@@ -241,17 +516,8 @@ function calculatePV(variant, inp, demand, baseline, curr) {
     countReplacements(A.INDUCTION_COOKWARE_LIFESPAN_YRS) * cookwareKES * A.COOKWARE_REPLACEMENT_FACTOR,
     curr);
 
-  let solarFraction;
-  if (isBattery) {
-    solarFraction = A.PV_BATTERY_SOLAR_FRACTION;
-  } else {
-    // No big battery: only meals served while the sun is up are mostly solar
-    const daytimeMeals = inp.meals.filter(m => MEAL_TIMES[m].solarCompatible).length;
-    solarFraction = Math.min(A.PV_LPG_MAX_SOLAR_FRACTION,
-      daytimeMeals / Math.max(1, inp.meals.length) * A.PV_LPG_DAYTIME_FACTOR);
-  }
-
-  const annualOpex = kesToLocal(pvKW * A.PV_OPEX_PER_KW_KES + (isBattery ? A.PV_BATTERY_OPEX_FIXED_KES : A.PV_LPG_OPEX_FIXED_KES), curr);
+  const solarFraction = coverage;
+  const annualOpex = kesToLocal(pvKW * A.PV_OPEX_PER_KW_KES + (full ? A.PV_BATTERY_OPEX_FIXED_KES : A.PV_HYBRID_OPEX_FIXED_KES), curr);
   const econ = economics({
     capex, annualOpex, solarFraction,
     annualFuelCost: baseline.annualFuelCost,
@@ -261,8 +527,11 @@ function calculatePV(variant, inp, demand, baseline, curr) {
   });
 
   return {
-    id: variant,
-    conditional: false,
+    id: "pv",
+    key: "pv_" + coveragePercent, // one PV row per compared coverage
+    variant: full ? "pv_battery" : "pv_lpg", // picks the name, description and tips
+    coverage: coveragePercent,
+    conditional: false, // panels can go on roofs: a shortfall is shown as a note only
     requiresInduction: true,
     needNewCookware,
     capex: Math.round(capex),
@@ -274,6 +543,8 @@ function calculatePV(variant, inp, demand, baseline, curr) {
     solarFraction: Math.round(solarFraction * 100),
     details: {
       pvSizeKW: pvKW,
+      spaceRequired: pvSpaceRequired,
+      spaceShortfall: pvSpaceShortfall,
       batteryKWh,
       inverterKW,
       inductionBurners,
@@ -304,31 +575,115 @@ function addOpportunityCost(solutions, curr) {
   }
 }
 
+// --- Backup values: whatever the school left blank is filled from ASSUMPTIONS ---
+// Returns the list of what was assumed, for the results page: [{ key, args }]
+
+function fillBackupValues(inp, raw) {
+  const A = ASSUMPTIONS;
+  const assumed = [];
+  const blank = v => v === "" || v === null || v === undefined;
+  const local = COUNTRY_CURRENCY[inp.country];
+  const priceIn = perUnitLocal => convertAmount(perUnitLocal, local, inp.currency);
+  const round = (v, d = 0) => Math.round(v * Math.pow(10, d)) / Math.pow(10, d);
+
+  if (blank(raw.staffCount)) assumed.push({ key: "staff", args: [inp.staffCount, Math.round(A.STAFF_DEFAULT_FRACTION * 100)] });
+  const typeDefaults = SCHOOL_TYPE_DEFAULTS[inp.schoolType];
+  if (inp.schoolType !== "boarding" && inp.attendanceRate === typeDefaults.attendanceRate) assumed.push({ key: "attendance", args: [inp.attendanceRate] });
+  if (inp.schoolType === "mixed" && inp.boardingShare === A.DEFAULT_BOARDING_SHARE) assumed.push({ key: "boardingShare", args: [inp.boardingShare] });
+  const timesMissing = inp.meals.filter(m => !(raw.mealTimes && raw.mealTimes[m]));
+  if (timesMissing.length > 0) assumed.push({ key: "mealTimes", args: [timesMissing] });
+  if (inp.weeksFromCalendar) assumed.push({ key: "calendar", args: [inp.calendar.sessionDays, inp.country] });
+
+  // Menu: the usual school menu for a kind of meal with no dishes chosen
+  const plan = checkDishPlan(inp);
+  for (const g of ["main", "light"]) {
+    if (!plan[g] || inp[g + "Foods"].length > 0) continue;
+    const foods = A.DEFAULT_MENU[g];
+    const times = evenSplit(plan[g].needed, foods.length);
+    const percent = evenSplit(100, foods.length);
+    inp[g + "Foods"] = foods.slice();
+    inp[g + "FoodTimes"] = Object.fromEntries(foods.map((f, i) => [f, times[i]]));
+    inp[g + "FoodPercent"] = Object.fromEntries(foods.map((f, i) => [f, percent[i]]));
+    assumed.push({ key: "menu_" + g, args: [foods] });
+  }
+  inp.foods = [...new Set([...inp.mainFoods, ...inp.lightFoods])];
+
+  if (raw.shadedAny !== "yes" && raw.shadedAny !== "no" && !raw.shading) assumed.push({ key: "shade", args: [] });
+
+  const e = inp.electricity;
+  if ((e.gridConnected === "yes" || inp.fuelTypes.includes("electric")) && e.priceIsDefault && e.pricePerKWh > 0) {
+    assumed.push({ key: "gridPrice", args: [round(e.pricePerKWh, 2), inp.currency] });
+  }
+  const unanswered = ["solarInstalled", "batteryInstalled", "generatorInstalled"].filter(k => e[k] === null);
+  if (unanswered.length > 0) assumed.push({ key: "noEquipment", args: [unanswered] });
+  if (e.generatorInstalled === "yes" && e.generatorLitres === null && e.generatorFuelCost > 0) {
+    const perLitre = priceIn(A.DIESEL_PRICE_PER_L[inp.country]);
+    e.generatorLitres = round(e.generatorFuelCost / perLitre);
+    e.generatorCO2PerMonth = Math.round(e.generatorLitres * A.DIESEL_CO2_KG_PER_L);
+    assumed.push({ key: "generatorLitres", args: [e.generatorLitres, round(perLitre, 2), inp.currency] });
+  }
+
+  // Fuel amounts: the spend on a fuel ÷ a typical price, when the amount is blank
+  const spend = fuelSpendShares(inp);
+  const prices = A.FUEL_PRICE_PER_KG[inp.country] || A.FUEL_PRICE_PER_KG.kenya;
+  let estimated = false;
+  for (const f of ["lpg", "firewood", "charcoal"]) {
+    if (!inp.fuelTypes.includes(f) || !(spend[f] > 0)) continue;
+    const perKg = priceIn(prices[f]);
+    if (f === "lpg" && !(inp.lpgCylinders > 0)) {
+      inp.lpgCylinders = spend.lpg / perKg / inp.lpgCylinderKg;
+      assumed.push({ key: "fuelAmount_lpg", args: [round(inp.lpgCylinders, 1), inp.lpgCylinderKg, round(perKg * inp.lpgCylinderKg), inp.currency] });
+      estimated = true;
+    }
+    if (f !== "lpg" && !(inp[f + "Kg"] > 0)) {
+      inp[f + "Kg"] = spend[f] / perKg;
+      assumed.push({ key: "fuelAmount_" + f, args: [round(inp[f + "Kg"]), round(perKg, 2), inp.currency] });
+      estimated = true;
+    }
+  }
+  inp.fuelAmountsEstimated = estimated;
+
+  if (inp.pots.length === 0 && !POT_MATERIALS_INDUCTION_OK.includes(inp.potMaterial)) assumed.push({ key: "pots", args: [] });
+  return assumed;
+}
+
+// The inputs exactly as calculateResults sees them (normalized, backup values filled in)
+function normalizeInputsForTest(raw) {
+  const inp = normalizeInputs(raw);
+  fillBackupValues(inp, raw);
+  return inp;
+}
+
 // --- Main entry point ---
 
 function calculateResults(rawInputs) {
   const A = ASSUMPTIONS;
   const inp = normalizeInputs(rawInputs);
-  const curr = CURRENCY[inp.country];
+  const assumed = fillBackupValues(inp, rawInputs);
+  const curr = currencyFor(inp.currency);
   const demand = calculateDemand(inp);
+  inp.baseEnergyMJ = demand.baseEnergyMJ; // the kitchen sizing and the hourly load use the same heat
+  const kitchen = inductionKitchen(inp);
+  const load = hourlyLoad(inp, kitchen);
 
   const annualFuelCost = inp.monthlyFuelCost * demand.schoolMonths;
   const baseline = {
     annualFuelCost,
-    annualCO2: calculateBaselineCO2(inp, demand.schoolMonths)
+    ...(co2 => ({ annualCO2: co2.annual, co2Missing: co2.missing }))(calculateBaselineCO2(inp, demand.schoolMonths))
   };
 
   const ghiKnockout = inp.ghi < A.GHI_KNOCKOUT;
-  const schefflerKnockout = inp.availableSpace < A.SCHEFFLER_MIN_SPACE_M2 || inp.shading === "no";
+  const schefflerKnockout = inp.usableSpace < A.SCHEFFLER_MIN_SPACE_M2;
 
   const solutions = [];
   if (!ghiKnockout) {
     if (!schefflerKnockout) solutions.push(calculateScheffler(inp, demand, baseline, curr));
-    solutions.push(calculatePV("pv_battery", inp, demand, baseline, curr));
-    solutions.push(calculatePV("pv_lpg", inp, demand, baseline, curr));
+    for (const c of inp.pvCoverages) solutions.push(calculatePV(inp, demand, baseline, curr, c));
   }
   solutions.sort((a, b) => a.costPerMeal - b.costPerMeal);
   addOpportunityCost(solutions, curr);
+  // Economical = pays back within the assessment horizon
+  const anyPayback = solutions.some(s => s.paybackYears !== NO_PAYBACK && s.paybackYears <= A.HORIZON_YRS);
 
   return {
     inputs: inp,
@@ -336,16 +691,24 @@ function calculateResults(rawInputs) {
     dailyEnergyTotal: Math.round(demand.dailyEnergyTotal),
     annualMeals: demand.annualMeals,
     annualEnergy: Math.round(demand.annualEnergy),
+    energyPerDinerMJ: Math.round(demand.energyPerDinerMJ * 100) / 100,
+    energySource: demand.energySource,
+    assumed, // backup values used where the school left an answer blank
     currentCostPerMeal: demand.annualMeals > 0 ? annualFuelCost / demand.annualMeals : 0,
     annualFuelCost: Math.round(annualFuelCost),
     monthlySchoolMonths: demand.schoolMonths,
     baselineTCO30: Math.round(sumFuelOverHorizon(annualFuelCost)),
     annualCO2Baseline: Math.round(baseline.annualCO2),
+    co2Missing: baseline.co2Missing, // fuels whose CO2 could not be counted (no amount entered)
     ghiKnockout,
     schefflerKnockout,
     solutions,
+    noneEconomical: solutions.length > 0 && !anyPayback,
     ghi: inp.ghi,
+    irradiance: inp.irradiance,
     currency: curr,
-    electricalNeeds: inp.electricalNeeds
+    electricity: inp.electricity,
+    kitchen, // pots and 8 kW hobs for induction
+    hourly: { annualKWh: Math.round(load.annualKWh), peakKW: Math.round(load.peakKW * 10) / 10, schoolDays: load.schoolDays }
   };
 }

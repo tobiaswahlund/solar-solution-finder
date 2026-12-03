@@ -12,9 +12,13 @@
 |---|-----------|-------|--------|
 | 1 | All meals hot cooked | Yes | ✅ |
 | 15 | School year | 38 weeks | ✅ |
-| 17 | Attendance: boarding/day/mixed | 100% / 85% / 90% | 🟡 |
+| 17 | Attendance: boarding/day | 100% / 85% (editable "Attendance" field) | 🟡 |
+| 17 | Mixed school | Boarders 100% every serving day; day students at the attendance rate (85% default), weekdays only. Share boarding is entered, default 50% | 🟡 |
 | 17 | Staff default | 5% of students | 🟡 |
-| 17 | Days/week: boarding/day/mixed | 7 / 5 / 6 (auto-set) | ✅ |
+| 17 | Days/week: boarding/day/mixed | 7 / 5 / boarders 7, day students 5 (set by school type, not asked) | ✅ |
+| 19a | Meal cooking times | Default start–ready: breakfast 5:00–6:30 am, morning tea 9–10 am, lunch 10 am–12:30 pm, afternoon tea 2:30–3:30 pm, dinner 3:30–6 pm. Editable | 🟡 |
+| 19b | Solar meal | ≥ 50% of cooking time inside 9 am–4 pm | 🟡 |
+| 31a | Food energy factor | Separate for main meals (lunch, dinner) and light meals (breakfast, teas): mean of each group's dishes weighted by times per week or % of meals. Counts must add up to the group's meals a week (or 100%). No light dish chosen = factor 1.0 | 🟡 |
 | 31 | Energy/student/day | 3.0 MJ (L+S baseline) | 🟡 Needs ISC |
 
 ---
@@ -43,7 +47,9 @@
 
 | # | Assumption | Value | Status |
 |---|-----------|-------|--------|
-| 2 | GHI knockout | 4.5 kWh/m²/day | 🟡 |
+| 2 | GHI knockout | 4.5 kWh/m²/day, annual average | 🟡 |
+| 2a | Irradiation data | NASA POWER monthly GHI, 15-year mean (2011–2025). Live for the school's coordinates when online, otherwise built-in county/region area average (see `docs/data-sources.md`) | ✅ |
+| 2b | PV full-coverage sizing month | Least sunny calendar month | ✅ |
 | 24 | Solar days/yr | 235 | 🟡 |
 | 19 | Thermal window | 09:00–16:00 | 🟡 |
 
@@ -54,9 +60,8 @@
 | # | Assumption | Value | Status |
 |---|-----------|-------|--------|
 | 3 | Min space | 50m² unshaded | ✅ |
-| — | Shading "no" | Knocks out Scheffler | ✅ |
-| — | Shading default | "Partial" (conservative) | ✅ |
-| — | Space input | Range picker | ✅ |
+| — | Shade | Only the unshaded area counts; under 50 m² knocks out Scheffler | ✅ |
+| — | Space input | Number in m², with help for estimating | ✅ |
 | 6 | Efficiency | 55% | 🟡 |
 | 9 | Lifespan | 30 yr | ✅ |
 | — | Capacity | 1 per 50 students, L+S only | ✅ |
@@ -143,11 +148,17 @@ Previous values: KES 3,000/cylinder, KES 250/kg. Updated April 2026.
 
 | Fuel | Factor | Status |
 |------|--------|--------|
-| LPG | 2.98 kg/kg | ✅ |
-| Biomass | 1.83 kg/kg | ✅ |
-| Electric | 0.4 kg/kWh | 🟡 |
-| Mixed | Equal share of spend per selected fuel, unless cylinders or kg are entered | 🟡 |
-| Fuel prices for CO2 estimate | Firewood/charcoal KES 15 / TZS 250 per kg; electricity KES 25 / TZS 400 per kWh | 🔴 Rough guesses |
+| LPG | 2.98 kg/kg (IPCC 2006 Vol. 2 ch. 1: 47.3 TJ/Gg × 63,100 kg/TJ) | ✅ |
+| Firewood | 1.75 kg/kg (15.6 TJ/Gg × 112,000 kg/TJ) | ✅ |
+| Charcoal | 3.30 kg/kg (29.5 TJ/Gg × 112,000 kg/TJ) | ✅ |
+| Not counted | CH4/N2O, charcoal kiln emissions, renewable share of wood (fNRB) | 🟡 Method choice |
+| Electric | Kenya 0.095, Tanzania 0.345 kg/kWh (Ember via Our World in Data, 2025 and 2024) | ✅ |
+| Diesel (generator, shown separately) | 2.68 kg/litre (43.0 TJ/Gg × 74,100 kg/TJ × 0.84 kg/l) | ✅ |
+| Amounts | CO2 only from entered amounts: cylinders × size (6/13/50 kg), kg firewood, kg charcoal, electric spend ÷ grid price. Nothing is estimated from guessed prices | ✅ |
+| Exchange rates | Monthly from open.er-api.com (src/data/live-data.js); fallback 130 KES, 2,680 TZS, 0.92 EUR, 10.3 SEK per USD | ✅ |
+| PV ground area | 6 m² per kWp incl. spacing (only for a note) | 🟡 |
+| Grid electricity price (default, editable) | Kenya 28 KES/kWh: Kenya Power SC3 base 19.00 (July 2025 schedule) + fuel 3.00 + forex 1.14 + WRA 0.01 (EPRA notice 18 Sep 2026) + ERC 0.08 + REP 5% + 16% VAT; inflation adjustment not included. Tanzania: no default, the school enters its price. See docs/data-sources.md | 🟡 |
+| Unreliable grid | 4 or more days a month without power and no solar = unmet electrical needs | 🟡 |
 
 ---
 
@@ -155,11 +166,8 @@ Previous values: KES 3,000/cylinder, KES 250/kg. Updated April 2026.
 
 | Assumption | Value | Status |
 |-----------|-------|--------|
-| LPG auto-estimate (Kenya) | KES 2,500/cylinder | ✅ Updated |
-| LPG auto-estimate (Tanzania) | TZS 50,000/cylinder | 🟡 |
-| Space: "classroom" | 75m² | 🟡 |
-| Space: "half pitch" | 200m² | 🟡 |
-| Space: "larger" | 500m² | 🟡 |
+| Space help: classroom / volleyball / basketball / football pitch | ~56 / 162 / 420 / ~7,000 m² (space is typed in m²) | ✅ |
+| Space help: one pace | ~0.75 m | 🟡 |
 
 ---
 
@@ -194,17 +202,47 @@ These numbers were already used by the calculations but were not in this registe
 | Ground area per Scheffler dish | 16 m² × 2.5 spacing = 40 m² | 🟡 |
 | Minimum Scheffler dishes | 2 | 🟡 |
 | Scheffler kitchen modifications | KES 200,000 | 🟡 |
+| Pot volume per person for one meal | 0.5 L (Magnificat School and Kibasila Primary, Tanzania) | 🟡 |
+| New pots | 100 L each | 🟡 |
+| Induction hob | 8 kW, one pot each | 🟡 |
+| Induction efficiency (kitchen sizing, hourly load) | 85% | 🟡 |
+| Heat per person and day | From the school's fuel amounts; 3.0 MJ when an amount is missing or only estimated | 🟡 |
+
+### Backup values for blank answers
+
+Used only when the school leaves the answer blank; listed on the results page. Sources: `notes/antaganden-kallor.md` in the project folder.
+
+| Answer left blank | Backup value | Source | Status |
+|---|---|---|---|
+| Gas cylinders a month | spend ÷ typical price: Kenya KES 263/kg, Tanzania TZS 3,900/kg | Kenya: 13 kg refill KES 3,419, KNBS via Nation, Sep 2026. Tanzania: 15 kg refill TZS 55,000 to 60,000, The Citizen street survey | 🟡 |
+| kg of firewood a month | spend ÷ Kenya KES 5/kg, Tanzania TZS 100/kg | Kenya: canter load (about 3 t) KES 15,000, BeyondForest 2026. Tanzania: no source found, Kenya price converted | 🔴 rough |
+| kg of charcoal a month | spend ÷ Kenya KES 30/kg, Tanzania TZS 900/kg | Kenya: 90 kg sack KES 1,800 to 2,800, BeyondForest 2026 (KNBS retail per kg is KES 99.5, Sep 2026). Tanzania: sack TZS 32,000 to 70,000, The Citizen | 🟡 |
+| Grid price, Tanzania | TZS 236/kWh incl. taxes | GlobalPetrolPrices, business price June 2025 (EWURA, TANESCO) | 🟡 |
+| Diesel litres (generator) | spend ÷ KES 227.76 or TZS 4,086 a litre | EPRA Nairobi Nov 2026; EWURA Dar es Salaam Oct 2026 | ✅ |
+| Usual cylinder | 13 kg Kenya, 15 kg Tanzania | market sizes | ✅ |
+| Dishes | ugali, beans, rice (main); porridge, tea (light), equally often | usual school menu | 🟡 |
+| Cooking times | breakfast 5:00–6:30, lunch 10:00–12:30, supper 3:30–6:00 pm | earlier default | 🟡 |
+| Shade | none | | 🟡 |
+| Solar, battery, generator | none | | 🟡 |
+| Pots | none work on induction | most school pots are aluminium | 🟡 |
+| Staff eating | 5% of students | | 🟡 |
+| Attendance, boarding share | 85%, 50% | | 🟡 |
+| School weeks | national calendar 2026 | | ✅ |
+| Share of fuel energy reaching the pot | Gas 50%, firewood 15%, charcoal 25%, electric 60% | 🔴 rough |
+| Calorific values | LPG 47.3, firewood 15.6, charcoal 29.5 MJ/kg (IPCC 2006) | ✅ |
+| Hourly cooking | full hob power, finishing at the end of the cooking window | 🟡 |
+| Boarders at mid-term breaks | all go home | 🟡 |
 | Scheffler O&M | KES 15,000/dish/yr + KES 60,000/yr | 🟡 |
 | Scheffler solar fraction, other meal patterns | 35% | 🟡 |
 | PV inverter oversize | 1.1 × array | 🟡 |
-| PV O&M | KES 5,000/kW/yr + KES 30,000 (battery) or 20,000 (LPG) /yr | 🟡 |
-| PV + Battery: battery size, solar fraction | 60% of daily energy, 85% | 🟡 |
-| PV + LPG: array, battery | 50% and 15% of daily energy | 🟡 |
-| PV + LPG solar fraction | daytime meals / all meals × 0.60, max 55% | 🟡 |
+| PV O&M | KES 5,000/kW/yr + KES 30,000 (full coverage) or 20,000 (with LPG) /yr | 🟡 |
+| PV coverage | User choice: Full (100%), 95, 90 (default), 85% or custom 10–100%. Solar share = coverage | ✅ |
+| PV array | Full: daily kWh ÷ (least sunny month × 0.8). Below 100%: coverage × daily kWh ÷ (annual average × 0.8) | 🟡 |
+| PV battery | coverage × 60% of daily energy. Placeholder until SAM simulation sets autonomy | 🟡 |
 | Induction burners | 2 per 200 diners, minimum 2 | 🟡 |
 | Cookware sets | 1 per 400 diners | 🟡 |
 
-Known model limitations (not changed, for discussion): the 8% discount rate is not used (all totals are undiscounted); the Scheffler "lunch only" fraction (65%) also applies when breakfast is served; PV + LPG counts teas as meals when working out the daytime share.
+Known model limitations (not changed, for discussion): the 8% discount rate is not used (all totals are undiscounted); the Scheffler "lunch only" fraction (65%) also applies when breakfast is served. The PV battery size does not yet depend on when meals are served.
 
 ---
 

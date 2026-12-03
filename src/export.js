@@ -10,14 +10,14 @@ function generateWhatsAppText(results, lang) {
     `☀️ *${t("appTitle", lang)}*`,
     `📋 ${inputs.schoolName || (sw ? "Shule" : "School")}`,
     `📍 ${inputs.region}, ${t(inputs.country, lang)}`,
-    `👨‍🎓 ${results.totalDiners} ${sw ? "wanakula/siku" : "diners/day"} · ${results.annualMeals.toLocaleString("en-US")} ${sw ? "milo/mwaka" : "meals/yr"}`,
+    `👨‍🎓 ${dinersText(inputs, results.totalDiners, lang)} · ${results.annualMeals.toLocaleString("en-US")} ${sw ? "milo/mwaka" : "meals/yr"}`,
     "",
     `💰 ${sw ? "Sasa hivi" : "Currently"}: ${money(inputs.monthlyFuelCost)}/${sw ? "mwezi" : "month"} (${t("fuel_" + inputs.fuelType, lang)})`,
     ""
   ];
   if (best) {
     lines.push(
-      `✅ *${sw ? "Pendekezo" : "Recommendation"}: ${t("solName_" + best.id, lang)}*`,
+      `✅ *${sw ? "Pendekezo" : "Recommendation"}: ${solutionName(best, lang)}*`,
       `• ${sw ? "Gharama ya awali" : "Upfront cost"}: ${money(best.capex)}`,
       `• ${sw ? "Kurejesha" : "Payback"}: ${formatPayback(best.paybackYears, lang)}`,
       `• ${sw ? "Akiba ya kila mwaka" : "Annual savings"}: ${money(best.annualSavings)}`,

@@ -28,13 +28,12 @@ function useIsMobile() {
   return isMobile;
 }
 
-// Same diner count the engine uses (blank staff = 5% of students; 0 is valid).
-function estimateDiners(data) {
-  const students = Math.max(0, Number(data.studentCount) || 0);
-  const staffBlank = data.staffCount === "" || data.staffCount === null || data.staffCount === undefined;
-  const staff = staffBlank ? Math.round(students * ASSUMPTIONS.STAFF_DEFAULT_FRACTION) : Math.max(0, Number(data.staffCount) || 0);
-  const attendance = clamp(Number(data.attendanceRate) || 100, 1, 100);
-  return Math.round((students + staff) * attendance / 100);
+// "357 people eating per day (85% attendance)" — the notes only when they change the count
+function dinersText(inp, totalDiners, lang) {
+  const notes = [];
+  if (inp.schoolType === "mixed") notes.push(t("boardingNote", lang, inp.boardingShare));
+  if (inp.boardingShare < 100 && inp.attendanceRate < 100) notes.push(t("attendanceNote", lang, inp.attendanceRate));
+  return t("dinersPerDay", lang, totalDiners) + (notes.length ? ` (${notes.join(", ")})` : "");
 }
 
 function ProgressBar({
@@ -74,10 +73,12 @@ function ProgressBar({
 }
 function Card({
   children,
-  style
+  style,
+  testId
 }) {
   const mobile = useIsMobile();
   return h("div", {
+    "data-testid": testId,
     style: {
       background: colors.card,
       borderRadius: 12,
@@ -136,7 +137,7 @@ function InfoTip({
       sw: "Kioo cha Scheffler ni kioo kikubwa cha paraboliki kinachokusanya mwanga wa jua kwenye sehemu moja, na kutengeneza joto kali kwa kupikia. Kinafuatilia jua kiotomatiki."
     },
     induction: {
-      en: "Induction cooking uses electromagnetic fields to heat pots directly. It's 85-90% efficient (vs 60% for regular electric hotplates) but requires magnetic cookware — stainless steel or cast iron. Aluminium pots don't work.",
+      en: "Induction cooking uses electromagnetic fields to heat pots directly. It's 85-90% efficient (vs 60% for regular electric hotplates) but requires magnetic cookware (stainless steel or cast iron). Aluminium pots don't work.",
       sw: "Kupikia kwa induction kunatumia uwanja wa sumaku kupasha joto sufuria moja kwa moja. Ni bora zaidi (85-90%) lakini inahitaji sufuria za chuma cha pua au cast iron. Sufuria za alumini hazifanyi kazi."
     },
     solarFraction: {
@@ -152,8 +153,8 @@ function InfoTip({
       sw: "Gharama ya Jumla ya Umiliki kwa miaka 30: inajumuisha gharama ya awali, matengenezo yote, vipuri, na gharama za mafuta zilizobaki."
     },
     energyCostPerMeal: {
-      en: "This is the cost of cooking fuel/energy per meal served. It does NOT include the cost of food ingredients — only the energy to cook them.",
-      sw: "Hii ni gharama ya mafuta/nishati ya kupikia kwa kila mlo unaotolewa. HAIJUMUISHI gharama ya viungo vya chakula — nishati tu ya kupikia."
+      en: "This is the cost of cooking fuel/energy per meal served. It does NOT include the cost of food ingredients, only the energy to cook them.",
+      sw: "Hii ni gharama ya mafuta/nishati ya kupikia kwa kila mlo unaotolewa. HAIJUMUISHI gharama ya viungo vya chakula, nishati tu ya kupikia."
     }
   };
   const tip = tips[term];
@@ -227,7 +228,9 @@ function CurrencyInput({
   value,
   onChange,
   placeholder,
-  currency
+  currency,
+  testId,
+  label
 }) {
   // Display with commas, store as number
   const displayValue = value === "" || value === undefined || value === null ? "" : Number(value).toLocaleString("en-US");
@@ -253,6 +256,8 @@ function CurrencyInput({
   }, currency), h("input", {
     type: "text",
     inputMode: "numeric",
+    "data-testid": testId,
+    "aria-label": label,
     value: displayValue,
     onChange: handleChange,
     placeholder: placeholder,
@@ -277,26 +282,25 @@ function ProgressiveSummary({
 }) {
   if (step < 2) return null;
   const items = [];
-  const diners = estimateDiners(data);
+  const inp = normalizeInputs(data);
+  const demand = calculateDemand(inp);
+  const diners = demand.totalDiners;
   if (diners > 0) {
-    items.push(lang === "sw" ? `${diners} wanakula/siku` : `${diners} diners/day`);
+    items.push(dinersText(inp, diners, lang));
   }
   if (step >= 3 && data.meals?.length > 0 && diners > 0) {
-    const days = clamp(Number(data.daysPerWeek) || 7, 1, 7);
-    const weeks = clamp(Number(data.schoolWeeks) || ASSUMPTIONS.DEFAULT_SCHOOL_WEEKS, 1, 52);
-    const annualMeals = diners * data.meals.length * days * weeks;
+    const annualMeals = demand.annualMeals;
     items.push(lang === "sw" ? `~${annualMeals.toLocaleString("en-US")} milo/mwaka` : `~${annualMeals.toLocaleString("en-US")} meals/yr`);
   }
-  if (step >= 4 && data.foods?.length > 0) {
-    const hasHigh = data.foods.some(f => FOOD_ENERGY[f]?.category === "high");
+  if (step >= 4 && inp.mainFoods.length > 0) {
+    const hasHigh = inp.mainFoods.some(f => FOOD_ENERGY[f]?.category === "high");
     items.push(hasHigh ? lang === "sw" ? "Menyu ya nishati kubwa" : "High-energy menu" : lang === "sw" ? "Menyu ya nishati ya kati" : "Medium-energy menu");
   }
-  if (step >= 5 && data.availableSpace) {
+  if (step >= 5 && data.availableSpace !== "" && data.availableSpace !== undefined) {
     items.push(`${data.availableSpace}m² ${lang === "sw" ? "nafasi" : "space"}`);
   }
-  if (step >= 6 && data.monthlyFuelCost) {
-    const curr = CURRENCY[data.country] || CURRENCY.kenya;
-    items.push(`${curr.symbol} ${Number(data.monthlyFuelCost).toLocaleString("en-US")}/${lang === "sw" ? "mwezi" : "mo"}`);
+  if (step >= 7 && data.monthlyFuelCost) {
+    items.push(`${selectedCurrency(data)} ${Number(data.monthlyFuelCost).toLocaleString("en-US")}/${lang === "sw" ? "mwezi" : "mo"}`);
   }
   if (items.length === 0) return null;
   return h("div", {
@@ -359,9 +363,11 @@ function Select({
   value,
   onChange,
   options,
-  style
+  style,
+  label
 }) {
   return h("select", {
+    "aria-label": label,
     value: value,
     onChange: e => onChange(e.target.value),
     style: {
@@ -412,7 +418,8 @@ function Button({
   children,
   variant = "primary",
   disabled,
-  style
+  style,
+  testId
 }) {
   const mobile = useIsMobile();
   const base = {
@@ -448,6 +455,7 @@ function Button({
     type: "button",
     onClick: onClick,
     disabled: disabled,
+    "data-testid": testId,
     style: {
       ...variants[variant],
       ...style
@@ -566,4 +574,78 @@ function NavButtons({
       width: "100%"
     } : {}
   }, nextLabel || t("continueBtn", lang)));
+}
+
+// ---------- Currency ----------
+
+// The chosen currency, or the school's country currency by default
+function selectedCurrency(data) {
+  return CURRENCIES.includes(data.currency) ? data.currency : COUNTRY_CURRENCY[data.country] || "KES";
+}
+
+// Changing currency converts the amounts already typed in, so nothing has to be re-entered
+function currencyChangePatch(data, code) {
+  const from = selectedCurrency(data);
+  if (code === from) return {};
+  const conv = (v, decimals) => {
+    if (v === "" || v === undefined || v === null || !Number.isFinite(Number(v))) return v;
+    const f = Math.pow(10, decimals);
+    return Math.round(convertAmount(Number(v), from, code) * f) / f;
+  };
+  const fuelCosts = Object.fromEntries(Object.entries(data.fuelCosts || {}).map(([k, v]) => [k, conv(v, 0)]));
+  return {
+    currency: code,
+    monthlyFuelCost: conv(data.monthlyFuelCost, 0),
+    fuelCosts,
+    gridPrice: data.gridPrice === undefined ? undefined : conv(data.gridPrice, 3),
+    generatorFuelCost: conv(data.generatorFuelCost, 0)
+  };
+}
+
+function CurrencySelect({
+  data,
+  onChange,
+  lang
+}) {
+  const code = selectedCurrency(data);
+  return h("label", {
+    style: {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 8,
+      fontSize: 13,
+      color: colors.textSecondary
+    }
+  }, t("currencyLabel", lang), h("select", {
+    "aria-label": t("currencyLabel", lang),
+    "data-testid": "currency-select",
+    value: code,
+    onChange: e => onChange(currencyChangePatch(data, e.target.value)),
+    style: {
+      padding: "4px 8px",
+      borderRadius: 6,
+      border: `1px solid ${colors.border}`,
+      fontSize: 14,
+      background: colors.card
+    }
+  }, CURRENCIES.map(c => h("option", {
+    key: c,
+    value: c
+  }, c))));
+}
+
+// Where the exchange rates come from (shown when a currency other than the country's is used)
+function FxNote({
+  data,
+  lang
+}) {
+  if (selectedCurrency(data) === (COUNTRY_CURRENCY[data.country] || "KES")) return null;
+  const fx = fxInfo();
+  return h("div", {
+    style: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 4
+    }
+  }, fx.live ? t("fxNote", lang, fx.source, fx.date) : t("fxBuiltIn", lang));
 }

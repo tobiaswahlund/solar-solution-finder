@@ -12,17 +12,20 @@
 |-------|----------|---------|
 | School name | Optional | Report ID |
 | Country | **Required** | Currency, vendors |
-| Region | **Required** | GHI lookup |
+| Coordinates | Optional | Fills in country and region / county; live NASA GHI for the point |
+| Region / County | **Required** | Official Kenya county (47) or Tanzania region (31); built-in NASA GHI |
 
 ## Input 2 — Headcount
 
 | Field | Required | Default |
 |-------|----------|---------|
 | Students | **Required** | — |
+| Attendance | Optional | 100% boarding, 85% day / day students in mixed |
 | Staff | Optional | 5% of students |
-| School type | **Required** | Sets attendance + days/week |
+| School type | **Required** | Sets attendance + days/week (7 boarding, 5 day) |
+| % of students boarding | Mixed only | 50% |
 
-Auto-set: Boarding → 100%, 7d. Day → 85%, 5d. Mixed → 90%, 6d.
+Auto-set: Boarding → 100%, 7d. Day → 85%, 5d. Mixed → 50% boarding, day students 85%, 7d (day students 5d).
 
 ## Input 3 — Meals
 
@@ -36,7 +39,9 @@ Auto-set: Boarding → 100%, 7d. Day → 85%, 5d. Mixed → 90%, 6d.
 
 | Field | Required |
 |-------|----------|
-| Foods cooked | **Required** (min 1) |
+| Dishes at main meals (lunch, dinner) | **Required** (min 1) when a main meal is served |
+| Dishes at light meals (breakfast, teas) | **Required** (min 1) when a light meal is served |
+| How often each dish is served | Times per week or % of meals; must add up exactly to the group's meals a week (or 100%). Continue shows a warning otherwise |
 
 Energy multipliers (⚠️ placeholders):
 
@@ -51,11 +56,22 @@ Energy multipliers (⚠️ placeholders):
 
 | Field | Required | Notes |
 |-------|----------|-------|
-| Outdoor space | **Required** | Range picker: <classroom / classroom / half pitch / >pitch |
-| Shading | **Required** | Default: partial (conservative). "No" → Scheffler knockout. |
-| Electrical needs | **Required** | Energy priority analysis |
+| Outdoor space | **Required** | Number in m², with "Help me estimate the area" |
+| Any shade? | **Required** | Yes → unshaded area (m²) required; only that area counts. Under 50 m² → Scheffler knockout; less than the dishes need → conditional |
 
-## Input 6 — Fuel & Costs
+Unmet electrical needs (energy priority note) = no solar and either no grid or 4+ days a month without power.
+
+## Input 6 — Current electricity availability
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| Connected to the grid | **Required** | Yes → days a month without power (optional), price per kWh (sourced default, editable) |
+| Solar installed | **Required** | Yes → installed capacity kWp (required); panels, panel area, free roof area (optional) |
+| Battery storage | **Required** | Yes → capacity kWh (required); type and notes (optional) |
+
+Solar and battery details are stored and shown, but do not yet change the sizing.
+
+## Input 7 — Fuel & Costs
 
 | Field | Required | Notes |
 |-------|----------|-------|
@@ -69,7 +85,7 @@ Energy multipliers (⚠️ placeholders):
 
 # PART B — KNOCKOUTS
 
-1. GHI < 4.5 kWh/m²/day → all solar eliminated
+1. Annual average GHI < 4.5 kWh/m²/day → all solar eliminated
 2. Space < 50m² OR shading "no" → Scheffler removed. "Partial" → conditional.
 
 ---
@@ -81,7 +97,8 @@ Kenya: ×1.0. Tanzania: ×17.1 (KES→TZS via USD).
 
 ## C1 — Energy Demand
 ```
-Diners = (students + staff) × attendance
+Diners/day = (students + staff) × (boarding share + day share × attendance)
+Annual meals = (boarders × days/week + day eaters × day-student days) × weeks × meals
 Daily energy (MJ) = diners × 3.0 × meal_scale × food_multiplier
 ```
 
@@ -91,14 +108,13 @@ Dishes = ceil(diners / 50), min 2. Lunch+supper only.
 Solar fraction: 55% (L+S), 45% (B+L+S), 65% (L only)
 ```
 
-## C3 — PV + Battery
+## C3 — Solar PV + induction (one option, chosen coverage c)
 ```
-PV = ceil(daily_kWh / (GHI × 0.80))
-Battery = ceil(daily_kWh × 0.6). Solar fraction = 85%
+c = 100%: PV = ceil(daily_kWh / (least sunny month GHI × 0.80)), no LPG
+c < 100%: PV = ceil(c × daily_kWh / (annual GHI × 0.80)), LPG for the rest
+Battery = ceil(c × daily_kWh × 0.6). Solar fraction = c
 ```
-
-## C4 — PV + LPG
-PV at 50% demand, battery at 15%, solar fraction 55%.
+Coverage buttons on the results page: Full, 95, 90 (default), 85%, custom.
 
 ## C5 — Economics
 ```
@@ -122,10 +138,10 @@ All fully translated (EN + SW). Mobile-responsive. Pre-compiled JSX for phone co
 
 1. **Header** — school name, diners, meals/year, GHI
 2. **Baseline** — monthly fuel cost, fuel cost/meal, CO₂/year
-3. **Recommendation** — template paragraph
+3. **Recommendation** — template paragraph. If no option pays back within 30 years: keep the current fuel; CO₂ and grants mentioned separately, with the least costly option if funded
 4. **"What to do next"** — vendor tap-to-call, "share with your bursar"
 5. **Comparison** — stacked cards (mobile) or table (desktop)
-6. **Energy priority** — condensed note + expandable details (poor/no electricity only)
+6. **Energy priority** — condensed note + expandable details (unmet electrical needs only)
 7. **Solution details** — collapsible: technical specs, induction notice, cooking tips
 8. **Schedule** — collapsible: solar/backup per meal
 9. **Caveats** — full EN/SW

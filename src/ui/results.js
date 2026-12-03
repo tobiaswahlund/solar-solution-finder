@@ -2,8 +2,10 @@
 
 function formatMoney(amount, currency) {
   if (!Number.isFinite(amount)) return "—";
-  // Small amounts (cost per meal) keep one decimal: "KES 4.3", not "KES 4"
-  const digits = Math.abs(amount) < 100 && amount !== 0 ? 1 : 0;
+  // Small amounts (cost per meal) keep decimals: "KES 4.3", "USD 0.03"
+  const strong = currency.rate < 50; // USD, EUR, SEK: one unit is worth a lot more
+  const a = Math.abs(amount);
+  const digits = amount === 0 || a >= 100 ? 0 : strong && a < 10 ? 2 : 1;
   return `${currency.symbol} ${amount.toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits
@@ -37,12 +39,244 @@ function RecommendationText({
   }, seg.strong));
 }
 function formatUSD(amount, currency) {
-  return `$${(amount / currency.rate).toFixed(2)}`;
+  return currency.code === "USD" ? "" : `$${(amount / currency.rate).toFixed(2)}`;
+}
+// Buttons for the PV coverage: Full, 95, 90, 85 %, or a custom number
+function CoverageSelector({
+  coverages,
+  onCoverage,
+  lang
+}) {
+  // Several levels can be on at once; each one gets its own row in the comparison
+  const presets = ASSUMPTIONS.PV_COVERAGE_OPTIONS;
+  const customValue = coverages.find(c => !presets.includes(c));
+  const [custom, setCustom] = useState(customValue ?? "");
+  const [customOpen, setCustomOpen] = useState(customValue !== undefined);
+  const chip = (active, label, onClick, testId) => h("button", {
+    type: "button",
+    "aria-pressed": active,
+    "data-testid": testId,
+    onClick: onClick,
+    style: {
+      padding: "8px 14px",
+      borderRadius: 20,
+      border: `1px solid ${active ? colors.primary : colors.border}`,
+      background: active ? colors.primary : "#fff",
+      color: active ? "#fff" : colors.text,
+      fontSize: 14,
+      fontWeight: active ? 700 : 400,
+      cursor: "pointer"
+    }
+  }, active ? "\u2713 " : "", label);
+  const toggle = c => {
+    if (coverages.includes(c)) {
+      if (coverages.length > 1) onCoverage(coverages.filter(x => x !== c));
+    } else onCoverage([...coverages, c]);
+  };
+  const presetsOnly = coverages.filter(c => presets.includes(c));
+  const toggleCustom = () => {
+    if (!customOpen) return setCustomOpen(true);
+    if (presetsOnly.length === 0) return; // keep at least one level
+    setCustomOpen(false);
+    if (customValue !== undefined) onCoverage(presetsOnly);
+  };
+  const applyCustom = v => {
+    setCustom(v);
+    const n = Number(v);
+    if (v !== "" && Number.isFinite(n) && n >= ASSUMPTIONS.PV_MIN_COVERAGE && n <= 100) {
+      const r = Math.round(n);
+      onCoverage(presets.includes(r) ? [...new Set([...presetsOnly, r])] : [...presetsOnly, r]);
+    }
+  };
+  return h(Card, null, h("div", {
+    style: {
+      fontSize: 13,
+      textTransform: "uppercase",
+      letterSpacing: 1,
+      color: colors.textSecondary,
+      marginBottom: 6
+    }
+  }, t("pvCoverageTitle", lang)), h("p", {
+    style: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      margin: "0 0 10px 0",
+      lineHeight: 1.5
+    }
+  }, t("pvCoverageDesc", lang)), h("div", {
+    style: {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: 8,
+      alignItems: "center"
+    }
+  }, presets.map(c => h(Fragment, {
+    key: c
+  }, chip(coverages.includes(c), c === 100 ? t("pvCoverageFull", lang) : `${c}%`, () => toggle(c), "coverage-" + c))), chip(customOpen, t("pvCoverageCustom", lang), toggleCustom, "coverage-custom"), customOpen && h("div", {
+    style: {
+      width: 90
+    }
+  }, h(Input, {
+    value: custom,
+    min: ASSUMPTIONS.PV_MIN_COVERAGE,
+    max: 100,
+    "aria-label": t("pvCoverageCustom", lang),
+    onChange: applyCustom,
+    placeholder: "70"
+  }))));
+}
+// Save a text file from the page: through the claude.ai viewer when the page runs there,
+// otherwise as an ordinary browser download (a local copy of index.html)
+async function downloadText(name, text) {
+  const downloads = window.claude && typeof window.claude.use === "function" ? await window.claude.use("downloads").catch(() => null) : null;
+  if (downloads) {
+    try {
+      await downloads.save({
+        filename: name,
+        data: text
+      });
+    } catch (e) {
+      console.warn("download not saved", e && e.code);
+    }
+    return;
+  }
+  try {
+    const url = URL.createObjectURL(new Blob([text], {
+      type: "text/csv"
+    }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    console.warn("download failed", e);
+  }
+}
+// Induction kitchen (pots, 8 kW hobs) and the hourly year for SAM
+function KitchenCard({
+  results,
+  lang
+}) {
+  const k = results.kitchen,
+    y = results.hourly,
+    inputs = results.inputs;
+  const meal = k.demandingMeal ? k.meals[k.demandingMeal] : null;
+  const n = v => Math.round(v).toLocaleString("en-US");
+  const country = inputs.country === "tanzania" ? "Tanzania" : "Kenya";
+  const save = kind => () => {
+    const load = hourlyLoad(inputs, k);
+    const base = "school-cooking-load-" + inputs.country;
+    if (kind === "sam") downloadText(base + "-8760-kW.csv", samLoadCSV(load));else downloadText(base + "-meal-plan.csv", mealPlanCSV(load));
+  };
+  const p = (text, testId) => h("p", {
+    "data-testid": testId,
+    style: {
+      fontSize: 14,
+      lineHeight: 1.6,
+      margin: "0 0 10px 0"
+    }
+  }, text);
+  return h(Card, {
+    testId: "kitchen"
+  }, h("div", {
+    style: {
+      fontSize: 13,
+      textTransform: "uppercase",
+      letterSpacing: 1,
+      color: colors.textSecondary,
+      marginBottom: 12
+    }
+  }, t("kitchenTitle", lang)), p(k.legacyOk ? t("kitchenPotsOk", lang, n(k.diners), n(k.litresNeeded)) : t("kitchenPots", lang, n(k.diners), n(k.litresNeeded), n(k.compatibleLitres), k.extraPotsForVolume), "kitchen-pots"), p(results.energySource === "fuel" ? t("kitchenEnergyFuel", lang, results.energyPerDinerMJ.toLocaleString("en-US")) : t("kitchenEnergyDefault", lang, results.energyPerDinerMJ.toLocaleString("en-US")), "kitchen-energy"), meal && p(t("kitchenHobs", lang, k.hobs, t(MEAL_KEYS[k.demandingMeal], lang).toLowerCase(), n(meal.kwh), formatClock(meal.start), formatClock(meal.end)), "kitchen-hobs"), k.extraPots > k.extraPotsForVolume && p(t("kitchenPotsHobs", lang, k.hobs, k.extraPots), "kitchen-pots-hobs"), p(t("kitchenYear", lang, n(y.annualKWh), y.schoolDays, country, y.peakKW.toLocaleString("en-US")), "kitchen-year"), h("div", {
+    style: {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: 10,
+      marginTop: 6
+    }
+  }, h(Button, {
+    onClick: save("sam"),
+    variant: "primary",
+    testId: "download-sam"
+  }, t("downloadSam", lang)), h(Button, {
+    onClick: save("plan"),
+    variant: "secondary",
+    testId: "download-plan"
+  }, t("downloadPlan", lang))), h("div", {
+    style: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 8
+    }
+  }, t("downloadSamSub", lang)));
+}
+// The answers left blank and the backup values used for them
+function assumedText(a, lang) {
+  const list = items => items.join(", ");
+  const n = v => Number(v).toLocaleString("en-US");
+  switch (a.key) {
+    case "mealTimes": return t("assumed_mealTimes", lang, list(a.args[0].map(m => t(MEAL_KEYS[m], lang).toLowerCase())));
+    case "calendar": return t("assumed_calendar", lang, a.args[0], a.args[1] === "tanzania" ? "Tanzania" : "Kenya");
+    case "menu_main":
+    case "menu_light": return t("assumed_" + a.key, lang, list(a.args[0].map(f => t(FOOD_KEYS[f], lang).toLowerCase())));
+    case "gridPrice": return t("assumed_gridPrice", lang, a.args[1], n(a.args[0]));
+    case "generatorLitres": return t("assumed_generatorLitres", lang, n(a.args[0]), a.args[2], n(a.args[1]));
+    case "fuelAmount_lpg": return t("assumed_fuelAmount_lpg", lang, n(a.args[0]), a.args[1], a.args[3], n(a.args[2]));
+    case "fuelAmount_firewood":
+    case "fuelAmount_charcoal": return t("assumed_" + a.key, lang, n(a.args[0]), a.args[2], n(a.args[1]));
+    default: return t("assumed_" + a.key, lang, ...a.args);
+  }
+}
+function AssumedCard({
+  results,
+  onAdvanced,
+  lang
+}) {
+  const items = results.assumed || [];
+  if (items.length === 0) return null;
+  return h(Card, {
+    testId: "assumed"
+  }, h("div", {
+    style: {
+      fontSize: 13,
+      textTransform: "uppercase",
+      letterSpacing: 1,
+      color: colors.textSecondary,
+      marginBottom: 8
+    }
+  }, t("assumedTitle", lang)), h("p", {
+    style: {
+      fontSize: 14,
+      lineHeight: 1.6,
+      margin: "0 0 8px 0"
+    }
+  }, t(onAdvanced ? "assumedIntroQuick" : "assumedIntro", lang)), h("ul", {
+    style: {
+      fontSize: 14,
+      lineHeight: 1.6,
+      margin: "0 0 4px 0",
+      paddingLeft: 20
+    }
+  }, items.map(a => h("li", {
+    key: a.key,
+    "data-testid": "assumed-" + a.key
+  }, assumedText(a, lang)))), onAdvanced && h(Button, {
+    onClick: onAdvanced,
+    testId: "more-exact",
+    style: {
+      marginTop: 10
+    }
+  }, t("moreExact", lang)));
 }
 function ResultsView({
   results,
   onRestart,
   onEdit,
+  onAdvanced,
+  onCoverage,
+  onCurrency,
   lang,
   copied,
   setCopied
@@ -81,6 +315,9 @@ function ResultsView({
     }, lang === "sw" ? "Anza Tathmini Mpya" : "Start New Assessment")));
   }
   const recommendation = generateRecommendation(results, lang);
+  // Vendors only for solutions still in the results
+  const vendors = VENDORS.filter(v => v.solutions.some(id => results.solutions.some(s => s.id === id)));
+  const pvSolution = results.solutions.find(s => s.id === "pv");
   return h("div", null, h("div", {
     style: {
       background: `linear-gradient(135deg, ${colors.primaryDark}, ${colors.primary})`,
@@ -105,13 +342,25 @@ function ResultsView({
       marginBottom: 4,
       color: "#fff"
     }
-  }, inputs.schoolName || (lang === "sw" ? "Shule Yako" : "Your School")), h("p", {
+  }, inputs.schoolName || (lang === "sw" ? "Shule Yako" : "Your School")), onCurrency && h("div", {
+    style: {
+      display: "inline-block",
+      background: "#fff",
+      borderRadius: 8,
+      padding: "4px 8px",
+      margin: "6px 0"
+    }
+  }, h(CurrencySelect, {
+    data: inputs,
+    onChange: onCurrency,
+    lang: lang
+  })), h("p", {
     style: {
       fontSize: 14,
       opacity: 0.85,
       margin: 0
     }
-  }, results.totalDiners, " ", lang === "sw" ? "wanakula" : "diners", " \xB7 ", results.annualMeals.toLocaleString("en-US"), " ", lang === "sw" ? "milo/mwaka" : "meals/year", " \xB7 ", results.ghi, " kWh/m\xB2/day")), h(Card, null, h("div", {
+  }, dinersText(inputs, results.totalDiners, lang), " \xB7 ", results.annualMeals.toLocaleString("en-US"), " ", lang === "sw" ? "milo/mwaka" : "meals/year", " \xB7 ", t("irrAnnual", lang, results.irradiance.annual.toFixed(2)), ", ", t("irrWorst", lang, results.irradiance.worst.toFixed(2), t("month_" + MONTH_KEYS[results.irradiance.worstMonth], lang)))), h(Card, null, h("div", {
     style: {
       fontSize: 13,
       textTransform: "uppercase",
@@ -161,7 +410,27 @@ function ResultsView({
       fontSize: 12,
       color: colors.textSecondary
     }
-  }, t("co2PerYear", lang))))), h(Card, {
+  }, t("co2PerYear", lang)), results.co2Missing && results.co2Missing.length > 0 && h("div", {
+    "data-testid": "co2-missing",
+    style: {
+      fontSize: 12,
+      color: colors.warning,
+      marginTop: 4
+    }
+  }, t("co2Missing", lang, results.co2Missing.map(f => t({
+    lpg: "fuelLPG",
+    firewood: "fuelFirewood",
+    charcoal: "fuelCharcoal",
+    electric: "fuelElectric"
+  }[f], lang)).join(", ")))))), results.electricity.generatorInstalled === "yes" && h(Card, {
+    testId: "generator-result"
+  }, h("div", {
+    style: {
+      fontSize: 14,
+      lineHeight: 1.6,
+      color: colors.text
+    }
+  }, h("strong", null, t("generatorResultTitle", lang)), " ", t("generatorResult", lang, formatMoney(results.electricity.generatorFuelCost, curr)), results.electricity.generatorCO2PerMonth !== null && " " + t("generatorResultCO2", lang, results.electricity.generatorLitres.toLocaleString("en-US"), results.electricity.generatorCO2PerMonth.toLocaleString("en-US")))), h(Card, {
     style: {
       borderLeft: `4px solid ${colors.primary}`
     }
@@ -202,25 +471,32 @@ function ResultsView({
       color: colors.text,
       marginBottom: 12
     }
-  }, lang === "sw" ? "Wasiliana na muuzaji kwa tathmini ya eneo na bei kamili. Unaweza pia kushiriki matokeo haya na msimamizi wako wa fedha au bodi ya shule." : "Contact a vendor for a site assessment and firm quote. You can also share these results with your bursar or school board to start the conversation."), h("div", {
+  }, lang === "sw" ? "Wasiliana na muuzaji kwa tathmini ya eneo na bei kamili. Unaweza pia kushiriki matokeo haya na msimamizi wako wa fedha au bodi ya shule." : "Contact a vendor for a site assessment and firm quote. You can also share these results with your bursar or school board to start the conversation."), vendors.length === 0 ? h("div", {
+    style: {
+      fontSize: 13,
+      color: colors.textSecondary
+    }
+  }, t("vendorNone", lang)) : vendors.map(v => h("div", {
+    key: v.name,
     style: {
       padding: 12,
       background: "#fff",
       borderRadius: 8,
-      border: `1px solid ${colors.border}`
+      border: `1px solid ${colors.border}`,
+      marginBottom: 6
     }
   }, h("div", {
     style: {
       fontWeight: 600,
       marginBottom: 2
     }
-  }, "Thermofield Industrial"), h("div", {
+  }, v.name), h("div", {
     style: {
       fontSize: 13,
       color: colors.textSecondary
     }
-  }, "Scheffler parabolic dishes \xB7 Nairobi, Kenya"), h("a", {
-    href: "tel:+254721727830",
+  }, v.what), h("a", {
+    href: "tel:" + v.tel,
     style: {
       fontSize: 14,
       color: colors.primary,
@@ -229,7 +505,11 @@ function ResultsView({
       display: "inline-block",
       marginTop: 6
     }
-  }, "\uD83D\uDCDE +254 (0)721 727 830"))), h(Card, null, h("div", {
+  }, "\uD83D\uDCDE ", v.phone)))), pvSolution && h(CoverageSelector, {
+    coverages: inputs.pvCoverages,
+    onCoverage: onCoverage,
+    lang: lang
+  }), h(Card, null, h("div", {
     style: {
       fontSize: 13,
       textTransform: "uppercase",
@@ -241,7 +521,7 @@ function ResultsView({
   
   /* Mobile: stacked solution cards */
   h("div", null, results.solutions.map((s, i) => h("div", {
-    key: s.id,
+    key: s.key || s.id,
     style: {
       padding: 14,
       borderRadius: 8,
@@ -264,7 +544,7 @@ function ResultsView({
       borderRadius: 4,
       marginRight: 6
     }
-  }, t("best", lang)), t("solName_" + s.id, lang), s.conditional && h("span", {
+  }, t("best", lang)), solutionName(s, lang), s.conditional && h("span", {
     style: {
       fontSize: 11,
       color: colors.warning
@@ -410,7 +690,7 @@ function ResultsView({
       color: colors.textSecondary
     }
   }, t("co2Saved", lang)))), h("tbody", null, results.solutions.map((s, i) => h("tr", {
-    key: s.id,
+    key: s.key || s.id,
     style: {
       borderBottom: `1px solid ${colors.border}`,
       background: i === 0 ? colors.primaryLight : "transparent"
@@ -430,7 +710,7 @@ function ResultsView({
       marginRight: 6,
       verticalAlign: "middle"
     }
-  }, t("best", lang)), t("solName_" + s.id, lang), s.conditional && h("span", {
+  }, t("best", lang)), solutionName(s, lang), s.conditional && h("span", {
     style: {
       fontSize: 11,
       color: colors.warning
@@ -451,7 +731,7 @@ function ResultsView({
       fontSize: 11,
       color: colors.textSecondary
     }
-  }, "(", formatUSD(s.costPerMeal, curr), ")")), h("td", {
+  }, curr.code !== "USD" && `(${formatUSD(s.costPerMeal, curr)})`)), h("td", {
     style: {
       textAlign: "right",
       padding: "10px 12px"
@@ -514,7 +794,14 @@ function ResultsView({
       textAlign: "right",
       padding: "10px 12px"
     }
-  }, "0 kg")))))), (results.electricalNeeds === "poor" || results.electricalNeeds === "none") && h(Card, {
+  }, "0 kg")))))), h(AssumedCard, {
+    results: results,
+    onAdvanced: onAdvanced,
+    lang: lang
+  }), pvSolution && h(KitchenCard, {
+    results: results,
+    lang: lang
+  }), results.electricity.unmetNeeds && h(Card, {
     style: {
       borderLeft: `4px solid ${colors.accent}`,
       background: "#FFFBF5"
@@ -529,7 +816,7 @@ function ResultsView({
     style: {
       color: colors.accent
     }
-  }, lang === "sw" ? "Kumbuka:" : "Note:"), " ", lang === "sw" ? "Shule yako ina mahitaji ya umeme ambayo hayajatimizwa. Kupikia kwa Scheffler kunatumia jua moja kwa moja kwa joto na kuacha bajeti yako ya umeme huru kwa taa, kompyuta, na maji." : "Your school has unmet electrical needs. Scheffler solar thermal cooks with direct sunlight and leaves your electrical budget free for lighting, computers, and water pumps."), h(CollapsibleSection, {
+  }, lang === "sw" ? "Kumbuka:" : "Note:"), " ", t("elecPoorWarning", lang)), h(CollapsibleSection, {
     title: lang === "sw" ? "Maelezo kwa wapangaji" : "Details for planners",
     lang: lang
   }, h("p", {
@@ -540,7 +827,7 @@ function ResultsView({
       margin: "0 0 8px 0"
     }
   }, t("opportunityCostIntro", lang)), results.solutions.filter(s => s.opportunityCost && s.opportunityCost.schefflerCapex > 0).map(s => h("div", {
-    key: s.id + "_opp",
+    key: (s.key || s.id) + "_opp",
     style: {
       padding: "10px 14px",
       borderRadius: 8,
@@ -554,7 +841,7 @@ function ResultsView({
       fontWeight: 600,
       marginBottom: 4
     }
-  }, t("solName_" + s.id, lang), ":"), h("div", {
+  }, solutionName(s, lang), ":"), h("div", {
     style: {
       color: colors.textSecondary
     }
@@ -563,7 +850,7 @@ function ResultsView({
       marginTop: 4
     }
   }, "\u2192 ", t("opportunityCostAlt", lang, formatMoney(s.opportunityCost.schefflerCapex, curr), s.opportunityCost.altPVSizeKW, formatMoney(s.opportunityCost.altPVCost, curr), formatMoney(s.opportunityCost.leftover, curr))))))), results.solutions.map(s => h(Card, {
-    key: s.id
+    key: s.key || s.id
   }, h("h3", {
     style: {
       fontSize: 17,
@@ -571,10 +858,10 @@ function ResultsView({
       marginBottom: 4,
       color: colors.text
     }
-  }, t("solName_" + s.id, lang), s.id === "scheffler_lpg" && h(InfoTip, {
+  }, solutionName(s, lang), s.id === "scheffler_lpg" && h(InfoTip, {
     term: "scheffler",
     lang: lang
-  }), (s.id === "pv_battery" || s.id === "pv_lpg") && h(InfoTip, {
+  }), s.id === "pv" && h(InfoTip, {
     term: "induction",
     lang: lang
   })), h("p", {
@@ -584,9 +871,11 @@ function ResultsView({
       lineHeight: 1.5,
       marginBottom: 8
     }
-  }, t("solDesc_" + s.id, lang)), s.id === "scheffler_lpg" && s.details.spaceShortfall > 0 && h(Alert, {
+  }, solutionDesc(s, lang)), s.id === "scheffler_lpg" && s.details.spaceShortfall > 0 && h(Alert, {
     type: "warning"
-  }, t("spaceShortfallNote", lang, s.details.spaceRequired)), h(CollapsibleSection, {
+  }, t("spaceShortfallNote", lang, s.details.spaceRequired)), s.id === "pv" && s.details.spaceShortfall > 0 && h(Alert, {
+    type: "info"
+  }, t("pvSpaceNote", lang, s.details.spaceRequired.toLocaleString("en-US"), (s.details.spaceRequired - s.details.spaceShortfall).toLocaleString("en-US"))), h(CollapsibleSection, {
     title: lang === "sw" ? "Maelezo ya kiufundi" : "Technical details",
     lang: lang
   }, h("div", {
@@ -604,7 +893,7 @@ function ResultsView({
     style: {
       fontSize: 13
     }
-  }, lang === "sw" ? "Nafasi inayohitajika" : "Space required", ": ", h("strong", null, s.details.spaceRequired, "m\xB2"))), (s.id === "pv_battery" || s.id === "pv_lpg") && h(Fragment, null, h("div", {
+  }, lang === "sw" ? "Nafasi inayohitajika" : "Space required", ": ", h("strong", null, s.details.spaceRequired, "m\xB2"))), s.id === "pv" && h(Fragment, null, h("div", {
     style: {
       fontSize: 13
     }
@@ -620,7 +909,7 @@ function ResultsView({
     style: {
       fontSize: 13
     }
-  }, lang === "sw" ? "Majiko ya induction" : "Induction burners", ": ", h("strong", null, s.details.inductionBurners))), h("div", {
+  }, lang === "sw" ? "Majiko ya induction" : "Induction hobs", ": ", h("strong", null, results.kitchen.hobs, " \xD7 ", results.kitchen.hobKW, " kW"))), h("div", {
     style: {
       fontSize: 13
     }
@@ -657,7 +946,7 @@ function ResultsView({
       lineHeight: 1.5,
       color: colors.text
     }
-  }, t("inductionDesc", lang), " ", lang === "sw" ? "Gharama ya vifaa vya induction ya" : "Induction equipment cost of", " ", h("strong", null, formatMoney(s.details.inductionCapex, curr)), " ", lang === "sw" ? "imejumuishwa katika gharama ya awali hapo juu." : "is included in the upfront cost above.", s.needNewCookware && h("span", null, " ", lang === "sw" ? "Sufuria zako za alumini hazifanyi kazi — gharama ya sufuria mpya imejumuishwa." : "Your current aluminum pots are not compatible — new cookware cost is included."), !s.needNewCookware && h("span", null, " ", lang === "sw" ? "Sufuria zako zinapaswa kufanya kazi — thibitisha kwa jaribio la sumaku." : "Your existing cookware should be compatible — verify with a magnet test (magnet sticks = works).")), h("div", {
+  }, t("inductionDesc", lang), " ", lang === "sw" ? "Gharama ya vifaa vya induction ya" : "Induction equipment cost of", " ", h("strong", null, formatMoney(s.details.inductionCapex, curr)), " ", lang === "sw" ? "imejumuishwa katika gharama ya awali hapo juu." : "is included in the upfront cost above.", s.needNewCookware && h("span", null, " ", lang === "sw" ? "Sufuria zako za alumini hazifanyi kazi, kwa hivyo gharama ya sufuria mpya imejumuishwa." : "Your current aluminum pots are not compatible, so new cookware cost is included."), !s.needNewCookware && h("span", null, " ", lang === "sw" ? "Sufuria zako zinapaswa kufanya kazi. Thibitisha kwa jaribio la sumaku." : "Your existing cookware should be compatible. Verify with a magnet test (magnet sticks = works).")), h("div", {
     style: {
       fontSize: 12,
       color: colors.textSecondary,
@@ -679,7 +968,7 @@ function ResultsView({
       color: colors.accent,
       marginBottom: 8
     }
-  }, t("cookingTipsTitle", lang)), (COOKING_TIPS[s.id] || []).map((tip, i) => h("div", {
+  }, t("cookingTipsTitle", lang)), (COOKING_TIPS[s.variant || s.id] || []).map((tip, i) => h("div", {
     key: i,
     style: {
       fontSize: 13,
@@ -697,9 +986,9 @@ function ResultsView({
     title: t("scheduleNotes", lang),
     lang: lang
   }, inputs.meals.map(m => {
-    const mt = MEAL_TIMES[m];
+    const mt = inputs.mealTimes[m];
     if (!mt) return null;
-    const compatible = mt.solarCompatible;
+    const compatible = isSolarMeal(mt);
     return h("div", {
       key: m,
       style: {
@@ -714,7 +1003,7 @@ function ResultsView({
       style: {
         fontSize: 18
       }
-    }, compatible ? "☀️" : "🔥"), h("span", null, h("strong", null, t(MEAL_KEYS[m], lang)), " (~", formatMealTime(mt.hour), ")"), h("span", {
+    }, compatible ? "☀️" : "🔥"), h("span", null, h("strong", null, t(MEAL_KEYS[m], lang)), " (", formatClock(mt.start), "\u2013", formatClock(mt.end), ")"), h("span", {
       style: {
         fontSize: 12,
         padding: "2px 8px",
@@ -763,23 +1052,30 @@ function ResultsView({
       color: colors.textSecondary,
       marginBottom: 12
     }
-  }, t("vendorDesc", lang)), h("div", {
+  }, t("vendorDesc", lang)), vendors.length === 0 && h("div", {
+    style: {
+      fontSize: 14,
+      color: colors.textSecondary
+    }
+  }, t("vendorNone", lang)), vendors.map(v => h("div", {
+    key: v.name,
     style: {
       padding: 16,
       background: colors.primaryLight,
-      borderRadius: 8
+      borderRadius: 8,
+      marginBottom: 6
     }
   }, h("div", {
     style: {
       fontWeight: 600,
       marginBottom: 4
     }
-  }, "Thermofield Industrial"), h("div", {
+  }, v.name), h("div", {
     style: {
       fontSize: 13,
       color: colors.textSecondary
     }
-  }, "Scheffler parabolic dishes \xB7 Nairobi, Kenya", h("br", null), "+254 (0)721 727 830 \xB7 info@thermofield.co.ke \xB7 thermofield.co.ke")), h("p", {
+  }, v.what, h("br", null), v.phone, " \xB7 ", v.email, " \xB7 ", v.web))), h("p", {
     style: {
       fontSize: 12,
       color: colors.textSecondary,

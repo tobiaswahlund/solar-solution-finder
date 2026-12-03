@@ -1,33 +1,122 @@
 // ---------- MAIN APP ----------
 
-const TOTAL_STEPS = 6;
-const RESULTS_STEP = 7;
+// Two ways through: quick asks only the most important questions, advanced asks all of them
+// (the quick ones required, the rest optional). Blank answers use backup values.
+const STEP_IDS = ["location", "headcount", "meals", "menu", "site", "electricity", "fuel"];
+const QUICK_STEP_IDS = ["location", "headcount", "meals", "site", "electricity", "fuel"];
+const TOTAL_STEPS = STEP_IDS.length;
+const RESULTS_STEP = 99;
+const STEP_COMPONENTS = {
+  location: StepLocation,
+  headcount: StepHeadcount,
+  meals: StepMeals,
+  menu: StepMenu,
+  site: StepSite,
+  electricity: StepElectricity,
+  fuel: StepFuel
+};
 const INITIAL_DATA = {
+  mode: "advanced", // "quick" or "advanced", chosen on the welcome page
   country: "",
   region: "",
-  ghi: null,
+  coordsText: "",
+  lat: null,
+  lon: null,
+  irradiance: null, // live NASA monthly values for lat/lon, when fetched
+  irradianceStatus: null,
   schoolName: "",
   studentCount: "",
   staffCount: "",
   schoolType: "boarding",
   attendanceRate: 100,
+  boardingShare: ASSUMPTIONS.DEFAULT_BOARDING_SHARE,
   meals: ["breakfast", "lunch", "dinner"],
-  daysPerWeek: 7,
-  schoolWeeks: 38,
-  foods: [],
+  mealTimes: {},
+  dishShareMode: "times",
+  mainFoods: [],
+  mainFoodTimes: {},
+  mainFoodPercent: {},
+  lightFoods: [],
+  lightFoodTimes: {},
+  lightFoodPercent: {},
+  schoolWeeks: "", // blank = the national school calendar
+  currency: "", // "" = the country's currency
   availableSpace: "",
-  shading: "partial",
-  electricalNeeds: "some",
+  shadedAny: "",
+  unshadedSpace: "",
+  gridConnected: "",
+  outageDays: "",
+  gridPrice: undefined, // undefined = national average price for the country
+  solarInstalled: "",
+  solarKW: "",
+  solarPanels: "",
+  solarPanelArea: "",
+  solarRoofFree: "",
+  batteryInstalled: "",
+  batteryKWh: "",
+  batteryType: "",
+  batteryNotes: "",
+  generatorInstalled: "",
+  generatorFuelCost: "",
+  generatorLitres: "",
   fuelType: "lpg",
   fuelTypes: ["lpg"],
   lpgCylinders: "",
-  biomassKg: "",
+  lpgCylinderKg: "", // blank = the country's usual cylinder
+  firewoodKg: "",
+  charcoalKg: "",
+  fuelCosts: {},
   monthlyFuelCost: "",
-  monthlyFuelCostAuto: false,
-  potMaterial: "aluminum"
+  monthlyFuelCostAuto: true, // the total follows the sum of the fuels until typed
+  potMaterial: "aluminum",
+  pots: [],
+  outageHours: "",
+  pvCoverage: ASSUMPTIONS.PV_DEFAULT_COVERAGE
 };
+// Welcome page: quick or advanced
+function ModeChoice({
+  onStart,
+  lang
+}) {
+  const mobile = useIsMobile();
+  const option = (mode, primary) => h("div", {
+    style: {
+      flex: "1 1 240px",
+      background: colors.card,
+      border: `1px solid ${primary ? colors.primary : colors.border}`,
+      borderRadius: 12,
+      padding: mobile ? 16 : 20,
+      display: "flex",
+      flexDirection: "column",
+      gap: 10
+    }
+  }, h("div", {
+    style: {
+      fontSize: 14,
+      lineHeight: 1.6,
+      color: colors.textSecondary,
+      flex: 1
+    }
+  }, t(mode + "Desc", lang)), h(Button, {
+    onClick: () => onStart(mode),
+    variant: primary ? undefined : "secondary",
+    testId: "start-" + mode,
+    style: {
+      padding: "12px 20px",
+      fontSize: 16
+    }
+  }, t(mode + "Btn", lang)));
+  return h("div", {
+    style: {
+      display: "flex",
+      gap: 12,
+      flexWrap: "wrap",
+      textAlign: "left"
+    }
+  }, option("quick", true), option("advanced", false));
+}
 function SolutionFinder() {
-  const [step, setStep] = useState(0); // 0 = welcome, 1–6 = questions, 7 = results
+  const [step, setStep] = useState(0); // 0 = welcome, 1..n = questions, RESULTS_STEP = results
   const [lang, setLang] = useState("en");
   const [copied, setCopied] = useState(false);
   const [data, setData] = useState(INITIAL_DATA);
@@ -50,7 +139,45 @@ function SolutionFinder() {
     setResults(calculateResults(data));
     setStep(RESULTS_STEP);
   };
-  const editAnswers = () => setStep(TOTAL_STEPS);
+  // The PV coverage is chosen on the results page: recompute in place
+  const setCoverage = pvCoverages => {
+    const next = {
+      ...data,
+      pvCoverages,
+      pvCoverage: pvCoverages[0]
+    };
+    setData(next);
+    setResults(calculateResults(next));
+  };
+  // Changing currency on the results page converts the typed amounts and recomputes
+  const setCurrency = patch => {
+    const next = {
+      ...data,
+      ...patch
+    };
+    setData(next);
+    setResults(calculateResults(next));
+  };
+  const quick = data.mode === "quick";
+  const ids = quick ? QUICK_STEP_IDS : STEP_IDS;
+  const total = ids.length;
+  const stepId = step >= 1 && step <= total ? ids[step - 1] : null;
+  const start = mode => {
+    setData(prev => ({ ...prev, mode }));
+    setStep(1);
+  };
+  // Switch between quick and advanced, staying on the same question page when it exists
+  const switchMode = mode => {
+    const nextIds = mode === "quick" ? QUICK_STEP_IDS : STEP_IDS;
+    const at = stepId ? nextIds.indexOf(stepId) : -1;
+    setData(prev => ({ ...prev, mode }));
+    setStep(at >= 0 ? at + 1 : 1);
+  };
+  const toAdvanced = () => {
+    setData(prev => ({ ...prev, mode: "advanced" }));
+    setStep(1);
+  };
+  const editAnswers = () => setStep(total);
   const restart = () => {
     setStep(0);
     setResults(null);
@@ -173,59 +300,52 @@ function SolutionFinder() {
       textAlign: "center",
       marginTop: 20
     }
-  }, h(Button, {
-    onClick: () => setStep(1),
+  }, h(ModeChoice, {
+    onStart: start,
+    lang: lang
+  }))), stepId && h("div", {
     style: {
-      padding: "14px 40px",
-      fontSize: 17
+      textAlign: "right",
+      marginTop: 10,
+      fontSize: 13
     }
-  }, t("startBtn", lang)))), step >= 1 && step <= 6 && h(ProgressBar, {
+  }, h("button", {
+    type: "button",
+    "data-testid": "switch-mode",
+    onClick: () => switchMode(quick ? "advanced" : "quick"),
+    style: {
+      background: "none",
+      border: "none",
+      color: colors.primary,
+      textDecoration: "underline",
+      cursor: "pointer",
+      padding: 0,
+      font: "inherit"
+    }
+  }, t(quick ? "switchToAdvanced" : "switchToQuick", lang))), stepId && h(ProgressBar, {
     step: step,
-    totalSteps: TOTAL_STEPS,
+    totalSteps: total,
     lang: lang
-  }), step >= 2 && step <= 6 && h(ProgressiveSummary, {
+  }), stepId && step >= 2 && h(ProgressiveSummary, {
     data: data,
-    step: step,
+    step: STEP_IDS.indexOf(stepId) + 1,
     lang: lang
-  }), step === 1 && h(StepLocation, {
-    data: data,
-    onChange: update,
-    onNext: () => setStep(2),
-    lang: lang
-  }), step === 2 && h(StepHeadcount, {
+  }), stepId && h(STEP_COMPONENTS[stepId], {
+    key: stepId,
+    quick: quick,
     data: data,
     onChange: update,
-    onNext: () => setStep(3),
-    onBack: () => setStep(1),
-    lang: lang
-  }), step === 3 && h(StepMeals, {
-    data: data,
-    onChange: update,
-    onNext: () => setStep(4),
-    onBack: () => setStep(2),
-    lang: lang
-  }), step === 4 && h(StepMenu, {
-    data: data,
-    onChange: update,
-    onNext: () => setStep(5),
-    onBack: () => setStep(3),
-    lang: lang
-  }), step === 5 && h(StepSite, {
-    data: data,
-    onChange: update,
-    onNext: () => setStep(6),
-    onBack: () => setStep(4),
-    lang: lang
-  }), step === 6 && h(StepFuel, {
-    data: data,
-    onChange: update,
-    onNext: handleCalculate,
-    onBack: () => setStep(5),
+    onNext: step < total ? () => setStep(step + 1) : handleCalculate,
+    nextLabel: step < total ? undefined : t("calculateBtn", lang),
+    onBack: step > 1 ? () => setStep(step - 1) : undefined,
     lang: lang
   }), step === RESULTS_STEP && results && h(ResultsView, {
     results: results,
     onRestart: restart,
     onEdit: editAnswers,
+    onAdvanced: quick ? toAdvanced : null,
+    onCoverage: setCoverage,
+    onCurrency: setCurrency,
     lang: lang,
     copied: copied,
     setCopied: setCopied

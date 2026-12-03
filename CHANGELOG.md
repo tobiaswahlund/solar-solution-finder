@@ -1,5 +1,78 @@
 # Changelog
 
+## v0.6.2-dev (change list, December 2026)
+
+### Results that change (please review)
+- **Solar data from NASA.** The old hand-typed sunshine table (no source) is replaced by NASA POWER, 15-year monthly means 2011–2025. Example: Nairobi 5.5 → 5.78 kWh/m²/day annual, 4.64 in the least sunny month (July).
+- **One solar PV option with a chosen coverage** replaces "PV + Battery" and "PV + LPG". Buttons on the results page: Full coverage (PV + battery, no gas, sized for the least sunny month), 95, 90 (default), 85% or a custom number (PV + battery + LPG for the rest, sized on the annual average). Solar share = the chosen coverage. Battery = coverage × 60% of daily energy, until SAM simulation decides autonomy.
+- **When no option pays back within 30 years** the recommendation says that keeping the current fuel is the most economical choice, and mentions the CO₂ cut and possible grants separately, with the least costly option if funded.
+- **Mixed schools:** new field "% of students boarding" (default 50%). Boarders eat every serving day at 100%; day students at the attendance rate on weekdays. Mixed default attendance for day students is now 85% (was 90% for everyone) and days/week 7 (was 6).
+
+### New (seventh round)
+- **Quick or advanced.** The welcome page offers two ways through. Quick asks only the main questions (country and county, number of students, school type, meals, space, grid connection, fuels and monthly fuel spend) and skips the menu page. Advanced asks everything: the quick questions are required, all others are optional. A link on every question page switches between the two and keeps the answers, and the results page of a quick assessment has a button to answer more questions.
+- **Backup values for every blank answer.** The school's own answers are always used; a blank answer gets a typical value, and the results page lists each one under "Typical values used":
+  - fuel amounts from the spend and a typical price per kg (Kenya: gas KES 263, firewood KES 5, charcoal KES 30; Tanzania: gas TZS 3,900, firewood TZS 100, charcoal TZS 900);
+  - Tanzania grid price TZS 236/kWh (TANESCO business price with taxes, June 2025);
+  - diesel litres from the generator spend (KES 227.76, TZS 4,086 a litre);
+  - the usual menu (ugali, beans and rice; porridge and tea), usual cooking times, full sun on the space, no solar, battery or generator, no pots that work on induction, staff 5% of students, the national calendar.
+  - Fuel amounts estimated from prices are used for CO2 only: the heat per person stays at 3.0 MJ until the school enters its own amounts.
+- Tanzanian cylinder sizes 15 and 38 kg added; the usual size is 13 kg in Kenya and 15 kg in Tanzania.
+- Shade, solar, battery and generator questions, gas cylinders, kg of wood and charcoal, and the menu are no longer required.
+
+### New (sixth round)
+- **National school calendars.** School weeks left blank now follow the 2026 term dates: Kenya 235 days in session (33.6 weeks), Tanzania 272 days (38.9 weeks), mid-term breaks excluded. Boarders eat every day in session, day students on weekdays. A typed number of weeks still works as before.
+- **Pot list** replaces the single "pots made of" question: size, number and material for each kind of pot (magnetic stainless steel, cast iron and enamelled steel work on induction).
+- **Induction kitchen sizing** on the results page: one meal needs 0.5 litres of pot per person; the shortfall is counted in 100-litre pots. The most demanding meal (all weekday diners, the most energy-hungry dish of that kind of meal) must be cooked within its cooking window on 8 kW hobs at 85% efficiency, which gives the number of hobs. Every hob needs a pot. The PV equipment cost is not changed yet.
+- **Hourly load for SAM:** a year of 8,760 hourly values (kW, from 1 January 00:00) built from the calendar, school type, meal times and a random menu that follows the dish frequencies (same answers give the same file). Each meal is cooked at full hob power and finishes at the end of its cooking window. Downloads: the SAM file and a meal plan CSV to check it.
+- **Heat per person from the school's own fuel.** When every selected fuel has an amount (gas cylinders, kg of firewood and charcoal, electricity spend), the heat that reaches the pots is fuel energy × stove efficiency (gas 50%, firewood 15%, charcoal 25%, electric 60%; calorific values from IPCC 2006). Divided by person-days, this replaces the 3.0 MJ standard value in the hobs, pots, hourly file and PV size. The results page says which basis was used.
+- **Outage duration** (hours, optional) next to days without power, with the national averages for comparison.
+
+### New (fifth round)
+- **No guessed prices.** The program no longer suggests an LPG cylinder price, a firewood or charcoal price, or a grid price for Tanzania. The school enters them. In Tanzania the grid price is required when the school is on the grid.
+- **CO₂ from amounts only:** LPG cylinders (size 6, 13 or 50 kg), kg of firewood and kg of charcoal are required for each selected fuel. Electric cooking uses the spend on electricity divided by the grid price. A fuel without an amount is named under the CO₂ figure.
+- **Price per cylinder shown** under the cylinder count ("= KES 2,500 per cylinder") so a typing mistake is easy to spot. The LPG spend is no longer filled in from the cylinder count.
+- **Grid CO₂ per country from Ember** (via Our World in Data, read 2 Dec 2026): Kenya 0.095 kg/kWh (2025), Tanzania 0.345 kg/kWh (2024). Was 0.4 for both.
+- **Diesel generator question** on the electricity step: monthly diesel spend (required) and litres (optional, with price per litre shown). The results show the spend and, with litres, the CO₂ (2.68 kg/litre, IPCC 2006). Not part of the cooking CO₂.
+- **Several PV coverages at once:** the coverage buttons toggle, and each level that is on gets its own row in the comparison.
+- The note on unmet electricity needs is shown only with the results, not on the electricity step. Long dashes removed from the texts.
+
+### New (fourth round)
+- **Shade as an area:** "Is any of this space shaded?" yes/no; if yes, the unshaded area in m² is asked and only that area is used. Scheffler is no longer flagged conditional for "partial shade", only when the unshaded area is smaller than the dishes need. The PV option shows a note when its panels need more ground than the unshaded space plus the free roof area entered.
+- **New step 6 "Current electricity availability"** (7 steps in total) with three boxes: grid (days without power, price), solar (installed capacity in kWp required; panels, panel area and free roof area optional) and battery storage (capacity in kWh required; type and notes optional).
+- **Currency choice:** KES, TZS, USD, EUR or SEK on the electricity step, the fuel step and the results page. Default is the country's currency; typed amounts are converted when the currency changes.
+- **Spend per fuel:** each selected fuel has an optional monthly spend; they add up to the total, which can be overridden ("Use the sum" goes back). The spend per fuel decides each fuel's CO₂. Firewood and charcoal have separate kg fields.
+- **Monthly data update:** `scripts/update-live-data.mjs`, run by `.github/workflows/update-live-data.yml` on the 22nd of each month, updates exchange rates (open.er-api.com) and Kenya's grid price (SC3 base + EPRA pass-through charges via Stimatracker) in `src/data/live-data.js` and rebuilds `index.html`. Values outside plausible ranges are rejected, the last good value is kept and a GitHub issue is opened. The price note shows the source, a link and the date, and "may be outdated" after 45 days.
+
+### Results that change (fourth round)
+- **CO₂ factors from IPCC 2006** (Vol. 2 ch. 1, Tables 1.2 and 1.4): firewood 1.83 → 1.75 kg CO₂/kg, charcoal 1.83 → 3.30 kg CO₂/kg, LPG unchanged 2.98.
+- **Exchange rates updated:** 155 → 130 KES/USD and 2,650 → 2,684 TZS/USD. Tanzania's equipment costs (priced in KES) go up by about 19% in TZS.
+- Charcoal has its own price for estimating kg from spend: KES 40 / TZS 800 per kg (rough estimate; firewood stays KES 15 / TZS 250).
+
+### New (third round)
+- **Outdoor space is a number (m²)** instead of four ranges. "Help me estimate the area" lists a classroom (~56 m²), volleyball court (162), basketball court (420), football pitch (~7,000) and how to pace it out. The old "half a football pitch (100–300 m²)" label was wrong and is gone.
+- **Electricity questions replace "How well served…":** connected to the grid (yes/no), and if yes, days per month without power and the price per kWh; solar installed (yes/no) with optional kW. The price is filled in with the national average (Kenya ≈ 28 KES/kWh, Tanzania ≈ 345 TZS/kWh) and can be changed. No grid and no solar, or 4+ days a month without power and no solar, counts as unmet electrical needs. The entered price is used for the CO₂ of electric cooking.
+- **Main meals and light meals have separate dish lists.** Lunch and dinner have one list, breakfast and tea breaks another, each with its own counts. Energy = main meals × 50% × main-dish factor + light meals × 10% × light-dish factor, so tea no longer lowers the factor of lunch and dinner.
+- **Dish counts must add up exactly** to the meals a week of that kind (e.g. 14 main meals in a boarding school with lunch and dinner). Choosing dishes starts from an even split; Continue shows a warning while the numbers don't match. The counts can also be entered as a share of meals (%), which must add up to 100.
+
+### Results that change (third round)
+- Reference school (400 students, boarding, three meals, ugali/beans/rice): daily energy 1,594 → 1,602 MJ, because the main-dish factor is now weighted 5/5/4 of 14 and breakfast uses its own factor (1.0 when no light dish is chosen).
+- Electric cooking CO₂ uses 28 KES (was 25) or 345 TZS (was 400) per kWh unless the school enters its own price.
+
+### New (second round)
+- **Cooking times per meal:** each meal has a start and a ready time (12-hour clock, am/pm) next to its checkbox. A meal counts as solar when at least half its cooking time falls between 9 am and 4 pm; the cooking schedule on the results page follows these times.
+- **"Days per week" question removed:** boarding schools serve 7 days, day schools 5, mixed schools 7 for boarders and 5 for day students. Explained under School type.
+- **How often each dish is cooked:** with two or more dishes, a box lists them with −/+ buttons for times per week (default: every serving day). The food energy factor is weighted by these numbers instead of a plain average.
+- "diners/day" is now "people eating per day".
+
+### New
+- Official counties (Kenya, 47) and regions (Tanzania, 31) from geoBoundaries; the field is now "Region / County".
+- "Or school coordinates" field and "Use my location" button: country and region/county are filled in automatically, and live NASA data is fetched for the exact point (built-in values when offline).
+- Irradiation shown as annual average plus the least sunny month, with source and years.
+- "Attendance (%)" field under the number of students; the diner count shows the attendance, e.g. "357 diners/day (85% attendance)".
+- Vendors are listed only for solutions still in the results (Thermofield only when Scheffler is shown).
+- Column "Fuel cost/meal" renamed "Total cost/meal" (it includes equipment, maintenance and backup fuel).
+- Data sources and rebuild steps: `docs/data-sources.md`.
+
 ## v0.6.2-dev (cleanup)
 
 ### Results that change (please review)

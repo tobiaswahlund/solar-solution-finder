@@ -11,14 +11,20 @@ const read = p => readFileSync(join(root, p), "utf8");
 // Order matters: each file may use anything defined above it.
 export const SOURCES = [
   "src/engine/assumptions.js",
+  "src/data/live-data.js",
   "src/engine/data.js",
+  "src/data/irradiance.js",
+  "src/data/boundaries.js",
+  "src/engine/location.js",
   "src/i18n.js",
   "src/engine/calculate.js",
+  "src/engine/hourly.js",
   "src/engine/recommendation.js",
   "src/content-tips.js",
   "src/export.js",
   "src/ui/theme.js",
   "src/ui/components.js",
+  "src/ui/nasa.js",
   "src/ui/steps.js",
   "src/ui/results.js",
   "src/ui/app.js"

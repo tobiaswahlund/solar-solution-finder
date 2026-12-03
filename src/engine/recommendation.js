@@ -8,6 +8,16 @@ function formatAmount(amount, curr) {
   return `${curr.symbol} ${Math.round(amount).toLocaleString("en-US")}`;
 }
 
+// Display name of a solution: the PV option's name depends on its coverage
+function solutionName(s, lang) {
+  if (s.id !== "pv") return t("solName_" + s.id, lang);
+  return s.variant === "pv_battery" ? t("solName_pv_battery", lang) : t("solName_pv_lpg", lang, s.coverage);
+}
+
+function solutionDesc(s, lang) {
+  return t("solDesc_" + (s.variant || s.id), lang, s.coverage);
+}
+
 function generateRecommendation(results, lang) {
   if (results.ghiKnockout) return [t("recGhiKnockout", lang)];
   if (results.solutions.length === 0) return [t("recNoSolutions", lang)];
@@ -16,10 +26,23 @@ function generateRecommendation(results, lang) {
   const best = results.solutions[0];
   const curr = results.currency;
   const d = best.details;
-  const hasUnmetElecNeeds = inputs.electricalNeeds === "poor" || inputs.electricalNeeds === "none";
+  const hasUnmetElecNeeds = inputs.electricity.unmetNeeds;
+
+  // Nothing pays back within the horizon: on cost alone, keep the current fuel.
+  // CO2 and possible grants are mentioned separately, with the least costly option.
+  if (results.noneEconomical) {
+    const maxCO2 = Math.max(...results.solutions.map(s => s.co2SavedPerYear));
+    return [
+      { strong: t("recKeepFuel", lang) }, " ",
+      t("recCurrentSpend", lang, formatAmount(inputs.monthlyFuelCost, curr)), " ",
+      t("recNoneEconomical", lang, ASSUMPTIONS.HORIZON_YRS), " ",
+      t("recCO2Grants", lang, maxCO2.toLocaleString("en-US")), " ",
+      t("recIfFunded", lang), { strong: solutionName(best, lang) }, "."
+    ];
+  }
 
   const parts = [
-    t("recLead", lang), { strong: t("solName_" + best.id, lang) }, t("recLeadEnd", lang), " ",
+    t("recLead", lang), { strong: solutionName(best, lang) }, t("recLeadEnd", lang), " ",
     t("recCurrentSpend", lang, formatAmount(inputs.monthlyFuelCost, curr)), " "
   ];
 
@@ -39,8 +62,9 @@ function generateRecommendation(results, lang) {
     if (d.spaceShortfall > 0) parts.push(" ", t("recSpaceShortfall", lang, d.spaceShortfall));
     if (hasUnmetElecNeeds) parts.push(" ", t("recSchefflerElec", lang));
   } else {
-    parts.push(t(best.id === "pv_battery" ? "recPvBatteryLife" : "recPvLife", lang), " ");
-    parts.push(t(best.id === "pv_battery" ? "recPvBatterySize" : "recPvLpgSize", lang, d.pvSizeKW, d.batteryKWh));
+    const full = best.variant === "pv_battery";
+    parts.push(t(full ? "recPvBatteryLife" : "recPvLife", lang), " ");
+    parts.push(t(full ? "recPvBatterySize" : "recPvLpgSize", lang, d.pvSizeKW, d.batteryKWh, best.coverage));
     if (hasUnmetElecNeeds) parts.push(" ", t("recPvElec", lang));
   }
   return parts;

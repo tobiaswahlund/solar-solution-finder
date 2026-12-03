@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "node build.mjs --check",
-    "test": "node --test tests/engine.test.js && node build.mjs --check",
+    "test": "node --test tests/engine.test.js tests/update-live-data.test.mjs && node build.mjs --check",
     "test:e2e": "node tests/e2e.cjs"
   },
   "engines": {
