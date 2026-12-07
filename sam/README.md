@@ -53,7 +53,7 @@ are sized for it.
 ## 99%, 100% and real years
 
 Targets are 100, 99, 95, 90, 80 and 70%. Hourly imports under 1 Wh (rounding in SAM's battery
-model) are not counted. When 100% costs more than 25% more upfront than 99%, the page warns that
+model) are not counted. When 100% costs more than 15% more upfront than 99%, the page warns that
 100% is oversized. The 100% system is then run with every real year 2005-2023 from PVGIS (hourly
 series, cached in `cache/`; the first download is large), and the cheapest system for 100% in the
 worst year is shown. Send `"real_years": false` in the input to skip this.
@@ -70,9 +70,12 @@ The same for every school for now, from the Yennenga study (Wahlund & Holm 2026,
 | Component | Size | Price | Source |
 |---|---|---|---|
 | Panel | 250 W | SEK 1,200 (KES 15,150) | Yennenga study |
-| LFP battery | 15.36 kWh, 0.5C, down to 10% | SEK 35,000 (KES 441,800) | Yennenga study |
-| Hybrid inverter | 4 kW | KES 160,000 | app value KES 40,000 per kW (the study has no price) |
+| LFP battery | 15.36 kWh, 0.5C, down to 10% | KES 250,000 | Kenyan shops 2026 (size from the Yennenga study) |
+| Hybrid inverter | 5 kW | KES 140,000 | Kenyan shops 2026 |
 | Installation | 25% of the equipment | | app value |
+| Upkeep | 1.5% of the installed price a year | | GET.invest 2019 |
+
+Every input SAM uses, with SAM's own default and the question that sets it: `INPUTS.md`.
 
 The page sends these in the chosen currency; they live in `src/engine/assumptions.js`
 (`SAM_COMPONENTS_KES`) and, for the command line, `STANDARD` in `ssf_sam.py`.

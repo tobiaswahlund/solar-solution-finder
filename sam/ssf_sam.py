@@ -28,19 +28,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, "cache")
 HOURS = 8760
 
-# Standard components, the same for every school for now (see docs/assumptions.md, "SAM").
-# From the Yennenga study (Wahlund & Holm 2026, table 10): 250 W panel SEK 1,200, LFP battery
-# 15.36 kWh SEK 35,000, 4 kW hybrid inverter. The inverter price is the app's KES 40,000 per kW.
-# Prices here are in KES (1 SEK = 12.6 KES); the web page sends them in the chosen currency.
+# Standard components, the same for every school for now (see docs/sources.md, "SAM"); the web app
+# has the same values (SAM_COMPONENTS_KES) and sends them. 250 W panel SEK 1,200 (Yennenga study,
+# Wahlund & Holm 2026); LFP battery 15.36 kWh KES 250,000 and 5 kW hybrid inverter KES 140,000
+# (Kenyan shops 2026). Prices in KES (1 SEK = 12.6 KES); the web page sends the chosen currency.
 STANDARD = {
     "panel_w": 250, "panel_price": 15150,
-    "battery_kwh": 15.36, "battery_price": 441800, "battery_c_rate": 0.5, "battery_min_soc": 10,
-    "inverter_kw": 4, "inverter_price": 160000,
+    "battery_kwh": 15.36, "battery_price": 250000, "battery_c_rate": 0.5, "battery_min_soc": 10,
+    "inverter_kw": 5, "inverter_price": 140000,
     "install_fraction": 0.25,  # mounting, wiring, transport, commissioning (app's BOS_FRACTION)
     "years": 30, "battery_life": 15, "inverter_life": 15,
+    # upkeep a year, share of the installed price (GET.invest 2019: 1.5%)
+    "om_share": 0.015,
     # a replacement costs this share of today's price (prices fall), the same as the web app
     "battery_replace": 0.60, "inverter_replace": 0.80,
     "tilt": 10, "dc_ac_ratio": 1.2, "losses": 14,
+    # panels give this much less each year (%): SAM's own default for PVWatts, NREL (Jordan & Kurtz 2013)
+    "degradation": 0.5,
 }
 TARGETS = [100, 99, 95, 90, 80, 70]
 # SAM's battery model leaves tiny imports (well under 1 Wh) in some hours even when solar and the
@@ -49,8 +53,12 @@ TARGETS = [100, 99, 95, 90, 80, 70]
 NOISE_KWH = 0.001
 # 100% is flagged as oversized when its upfront cost is this much above 99%'s: the last percent
 # then buys a lot of equipment for a few bad days, and 99% with the grid or gas for those days
-# is the sounder choice.
-OVERSIZE_JUMP = 0.25
+# is the sounder choice. Set from 64 test schools (2026-12-03: 150-1,500 students; day, boarding,
+# mixed; one to three meals; induction and e-cookers; Nairobi PVGIS weather): 100% cost 16-29%
+# more than 99% in every one, and none reached 100% in every real year 2005-2023 (worst years
+# 98.2-99.2%). So 100% is always oversized there; the limit is one point under the lowest jump
+# (Lotta's rule). See notes/scenarier-100.md in the project files.
+OVERSIZE_JUMP = 0.15
 # Real years for the 100% check (PVGIS hourly series; v5.3 has 2005-2023, v5.2 2005-2020)
 REAL_YEARS = (2005, 2023)
 
@@ -194,8 +202,9 @@ def get_weather(p):
 
 # ---------- Simulation ----------
 
-def pv_per_kw(weather, tilt, azimuth, std):
-    """Hourly AC output (kW) of 1 kW of panels."""
+def pv_per_kw(weather, tilt, azimuth, std, ground=False):
+    """Hourly AC output (kW) of 1 kW of panels. On a roof the panels run hotter than on an open
+    frame on the ground (SAM: fixed roof mount against fixed open rack)."""
     m = Pvwatts.default("PVWattsBatteryCommercial")
     m.SolarResource.solar_resource_data = weather
     d = m.SystemDesign
@@ -204,7 +213,7 @@ def pv_per_kw(weather, tilt, azimuth, std):
     d.azimuth = azimuth
     d.dc_ac_ratio = std["dc_ac_ratio"]
     d.losses = std["losses"]
-    d.array_type = 0 if tilt > 0 else 1  # fixed open rack, or fixed roof mount for flat panels
+    d.array_type = 0 if ground else 1  # fixed open rack on the ground, or fixed roof mount
     m.execute()
     return list(m.Outputs.gen)
 
@@ -266,10 +275,16 @@ class School:
         self.ex_batt_kw = ex.get("battery_power_kw") or 0
         self.ex_inv = max(0.0, ex.get("inverter_kw") or 0)
         self.min_soc = ex.get("min_soc") if ex.get("min_soc") is not None else self.std["battery_min_soc"]
-        self.new_profile = pv_per_kw(self.weather, self.std["tilt"], equator, self.std)
+        # The new panels: the school's roof tilt and direction when the page sends them
+        npv = p.get("new_pv") or {}
+        self.new_tilt = npv.get("tilt") if npv.get("tilt") is not None else self.std["tilt"]
+        self.new_azimuth = npv.get("azimuth") if npv.get("azimuth") is not None else equator
+        self.new_ground = npv.get("mounting") == "ground"
+        self.new_profile = pv_per_kw(self.weather, self.new_tilt, self.new_azimuth, self.std, self.new_ground)
         if self.ex_pv > 0:
             self.ex_profile = pv_per_kw(self.weather, ex.get("tilt") if ex.get("tilt") is not None else self.std["tilt"],
-                                        ex.get("azimuth") if ex.get("azimuth") is not None else equator, self.std)
+                                        ex.get("azimuth") if ex.get("azimuth") is not None else equator, self.std,
+                                        ex.get("mounting") == "ground")
         else:
             self.ex_profile = [0.0] * HOURS
         self.load_total = sum(self.load)
@@ -295,20 +310,24 @@ class School:
         lat = self.p["location"]["lat"]
         equator = 180 if lat >= 0 else 0
         ex = self.p.get("existing") or {}
-        self.new_profile = pv_per_kw(weather, self.std["tilt"], equator, self.std)
+        self.new_profile = pv_per_kw(weather, self.new_tilt, self.new_azimuth, self.std, self.new_ground)
         if self.ex_pv > 0:
             self.ex_profile = pv_per_kw(weather, ex.get("tilt") if ex.get("tilt") is not None else self.std["tilt"],
-                                        ex.get("azimuth") if ex.get("azimuth") is not None else equator, self.std)
+                                        ex.get("azimuth") if ex.get("azimuth") is not None else equator, self.std,
+                                        ex.get("mounting") == "ground")
         self.weather_label = label
         self.cache = {}
 
-    def run(self, panels, batteries):
-        key = (panels, batteries)
+    def run(self, panels, batteries, age=0):
+        """One year with this many new panels and batteries. age: years the panels have aged
+        (they give degradation % less each year), 0 = new."""
+        key = (panels, batteries, age)
         if key in self.cache:
             return self.cache[key]
         s = self.std
         new_kw = panels * s["panel_w"] / 1000
-        gen = [self.ex_pv * a + new_kw * b for a, b in zip(self.ex_profile, self.new_profile)]
+        aged = (1 - s.get("degradation", 0) / 100) ** age
+        gen = [(self.ex_pv * a + new_kw * b) * aged for a, b in zip(self.ex_profile, self.new_profile)]
         batt_kwh = self.ex_batt + batteries * s["battery_kwh"]
         inverters = self.inverters_for(panels)
         ac_kw = self.ex_inv + inverters * s["inverter_kw"]
@@ -322,6 +341,22 @@ class School:
         r = self.result(panels, batteries, inverters, gen, grid)
         self.cache[key] = r
         return r
+
+    def with_ageing(self, r):
+        """The option over its whole life: the panels lose degradation % a year, so the grid or gas
+        energy is taken from a run at mid-life (about the average of the years), and the coverage
+        in the last year is shown. The search itself sizes the system as new."""
+        s = self.std
+        if not s.get("degradation"):
+            return r
+        years = s["years"]
+        mid = self.run(r["panels"], r["batteries"], age=years // 2)
+        last = self.run(r["panels"], r["batteries"], age=years - 1)
+        out = dict(r)
+        out["energy_cost_year_avg"] = mid["energy_cost_year"]
+        out["total_cost"] = round(r["capex"] + r["replacements"] + (mid["energy_cost_year"] + r.get("upkeep_year", 0)) * years)
+        out["coverage_last_year"] = last["coverage"]
+        return out
 
     def result(self, panels, batteries, inverters, gen, grid):
         s = self.std
@@ -337,6 +372,7 @@ class School:
         grid_monthly = monthly(grid)
         cost_monthly = [kwh * self.price + (self.fixed if self.fixed else 0) for kwh in grid_monthly]
         energy_cost_year = sum(cost_monthly)
+        upkeep_year = capex * s.get("om_share", 0)
         return {
             "panels": panels, "batteries": batteries, "inverters": inverters,
             "new_pv_kw": round(panels * s["panel_w"] / 1000, 2),
@@ -350,7 +386,8 @@ class School:
             "energy_cost_year": round(energy_cost_year),
             "capex": round(capex),
             "replacements": round(replacements),
-            "total_cost": round(capex + replacements + energy_cost_year * years),
+            "upkeep_year": round(upkeep_year),
+            "total_cost": round(capex + replacements + (energy_cost_year + upkeep_year) * years),
         }
 
 
@@ -373,12 +410,17 @@ def min_panels(school, batteries, target, hi):
 
 def bounds(school):
     """Search limits: panels for 4 times the year's load (whatever the weather), batteries for three
-    days of the load. The search can never grow beyond these, so it always ends; a target that
+    days of the load. A day is an average day the school cooks, not an average of the whole year:
+    a day school cooks on about half the days, and the year's average would allow only one and a
+    half real days. The search can never grow beyond these, so it always ends; a target that
     needs more is reported as not reached."""
     s = school.std
     per_panel = sum(school.new_profile) * s["panel_w"] / 1000
     hi = max(1, math.ceil(4 * school.load_total / per_panel)) if per_panel > 0 else 1
-    max_batteries = max(3, math.ceil(3 * school.load_total / 365 / s["battery_kwh"]))
+    days = [sum(school.load[d * 24:(d + 1) * 24]) for d in range(365)]
+    used = [x for x in days if x > 0.05 * max(days)] or [0.0]
+    day_kwh = sum(used) / len(used)
+    max_batteries = max(3, math.ceil(3 * day_kwh / s["battery_kwh"]))
     return hi, max_batteries
 
 
@@ -440,15 +482,16 @@ def optimise(p, log=print):
     school = School(p)
     s = school.std
     targets = sorted(set(p.get("targets") or TARGETS), reverse=True)
-    current = school.run(0, 0)
+    current = school.with_ageing(school.run(0, 0))
     log(f"  current system: {current['coverage']}% of the electricity from solar")
     options = []
     for target in targets:
         if current["coverage"] >= target:
-            options.append({**current, "target": target})
+            options.append({**school.with_ageing(current), "target": target})
             continue
         best = search(school, target)
         if best:
+            best = school.with_ageing(best)
             options.append({**best, "target": target})
             log(f"  {target}%: {best['panels']} panels, {best['batteries']} batteries, {best['inverters']} inverters")
         else:

@@ -8,6 +8,18 @@
 - **When no option pays back within 30 years** the recommendation says that keeping the current fuel is the most economical choice, and mentions the CO₂ cut and possible grants separately, with the least costly option if funded.
 - **Mixed schools:** new field "% of students boarding" (default 50%). Boarders eat every serving day at 100%; day students at the attendance rate on weekdays. Mixed default attendance for day students is now 85% (was 90% for everyone) and days/week 7 (was 6).
 
+### Prices with sources, SAM checks (thirteenth round)
+- **Solar prices from sources, the same in the quick estimate and SAM.** Panels KES 60,600 per kW (the study's 250 W panel; was 200,000 without a source), LFP battery KES 250,000 for 15.36 kWh and a 5 kW hybrid inverter KES 140,000 (Kenyan shops 2026; were KES 441,800 and a 4 kW unit at KES 160,000). The reference school's solar with induction (90%) goes from KES 18.9 to 8.0 million upfront and pays back in 7 years instead of 19.
+- **Upkeep:** 1.5% of the installed price a year in both (GET.invest 2019), instead of KES 5,000 per kW plus a fixed 30,000 or 20,000 without a source.
+- **Replacements:** induction hobs and pots at today's price (were 85% and 80%); no price fall was found for them.
+- **Dishes:** potatoes 0.74, cassava 0.57 and eggs 0.45 (were 0.50, 0.50, 0.30), from MECS 2023 table 16. Chapati 0.70 is still an estimate.
+- **Low sun removes only the Scheffler dish**, not the solar panels.
+- **SAM: 100% is flagged when it costs over 15% more than 99%** (was 25%). In 64 test schools 100% always cost 16-29% more and never reached 100% in every real year.
+- **SAM: battery limit for day schools.** Three days of battery are now three days the school cooks, not three days of the year's average; 100% could not be reached for most day schools before.
+- **SAM: panels age 0.5% a year.** The 30-year cost includes it and the card shows the coverage in year 30.
+- **SAM: new panels (advanced).** Roof or ground frame, direction, tilt and how often they are cleaned (dust: 2, 4 or 8% a year). Without answers: roof, 10° towards the equator, cleaned monthly.
+- **`sam/INPUTS.md`** lists every SAM input with SAM's default and the question that sets it.
+
 ### Lifetimes (twelfth round, Lotta's decisions)
 - **Battery and inverter 15 years** (were 10), **induction hob 10 years** (was 6). Panels 30, induction pots 15, e-cookers 10 and Scheffler 30 are unchanged. Sources and reasoning in `docs/sources.md`.
 - **SAM uses the same replacement prices as the app**: a battery at 60% and an inverter at 80% of today's price (it used 100%). The share is below 100% because prices fall, not because of inflation.

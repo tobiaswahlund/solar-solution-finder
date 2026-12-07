@@ -7,7 +7,10 @@
 // From a whole-school cooking test in one Kenyan school kitchen: firewood per dish cooked for
 // about 427 people (MECS/ECOCA 2025, p.10): beans 12.8 kg, ugali 12.3, ndengu 13.0,
 // porridge 10.9, rice 9.6, vegetables + beef 9.3, cabbage/sukuma 4.6, mid-morning (tea) 9.4.
-// Factor = kg ÷ 9.626 × 0.85. Bread, eggs, cassava and potatoes: no source, older estimates.
+// Factor = kg ÷ 9.626 × 0.85. Eggs, cassava and potatoes: electricity per person against rice in
+// Kenyan homes (MECS 2023, In-depth Exploration of Cooking Entirely with Electricity in Kenya,
+// table 16 p.36: rice 1.5 MJ, potatoes 1.3, sweet potatoes/tubers 1.0, boiled eggs 0.8), × 0.85 / 1.5.
+// Cassava is in the tubers row. Bread (chapati): no measurement found, estimate.
 // groups: the kinds of meal a dish is served at (main = lunch and supper, light = breakfast and teas).
 const FOOD_ENERGY = {
   ugali: { intensity: 1.09, category: "high", groups: ["main"] },
@@ -19,9 +22,9 @@ const FOOD_ENERGY = {
   porridge: { intensity: 0.96, category: "medium", groups: ["light"] },
   tea: { intensity: 0.83, category: "medium", groups: ["light"] }, //  the "mid breakfast" meal in the test
   bread: { intensity: 0.7, category: "medium", groups: ["light"] },
-  eggs: { intensity: 0.3, category: "low", groups: ["light"] },
-  cassava: { intensity: 0.5, category: "medium", groups: ["main", "light"] },
-  potatoes: { intensity: 0.5, category: "medium", groups: ["main"] }
+  eggs: { intensity: 0.45, category: "low", groups: ["light"] },
+  cassava: { intensity: 0.57, category: "medium", groups: ["main", "light"] },
+  potatoes: { intensity: 0.74, category: "medium", groups: ["main"] }
 };
 
 // ---- Currencies ----

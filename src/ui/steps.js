@@ -1387,10 +1387,55 @@ function StepElectricity({
     data: data,
     onChange: onChange,
     lang: lang
+  }), !quick && h(NewPvCard, {
+    data: data,
+    onChange: onChange,
+    lang: lang
   }), h(NavButtons, {
     onBack: onBack,
     onNext: onNext,
     nextDisabled: !ready,
+    lang: lang
+  }));
+}
+// Where new panels would go, for SAM: mounting, direction, tilt and how often they are cleaned
+function NewPvCard({
+  data,
+  onChange,
+  lang
+}) {
+  return h(Card, {
+    testId: "new-pv"
+  }, h(Label, {
+    optional: true,
+    lang: lang,
+    sub: t("newPvSub", lang)
+  }, t("newPvTitle", lang)), h(SelectField, {
+    label: t("newPvMounting", lang),
+    value: data.newPvMounting,
+    onChange: v => onChange({ newPvMounting: v }),
+    options: ["roof", "ground"].map(v => ({ value: v, label: t("solarMounting_" + v, lang) })),
+    lang: lang
+  }), h(SelectField, {
+    label: t("newPvFacing", lang),
+    value: data.newPvFacing,
+    onChange: v => onChange({ newPvFacing: v }),
+    options: ["north", "east", "south", "west", "flat"].map(v => ({ value: v, label: t("solarFacing_" + v, lang) })),
+    lang: lang
+  }), data.newPvFacing !== "flat" && h(NumberField, {
+    label: t("newPvTilt", lang),
+    value: data.newPvTilt,
+    onChange: v => onChange({ newPvTilt: v }),
+    optional: true,
+    max: 90,
+    testId: "new-pv-tilt",
+    lang: lang
+  }), h(SelectField, {
+    label: t("panelCleaning", lang),
+    sub: t("panelCleaningSub", lang),
+    value: data.panelCleaning,
+    onChange: v => onChange({ panelCleaning: v }),
+    options: ["weekly", "monthly", "rarely"].map(v => ({ value: v, label: t("panelCleaning_" + v, lang) })),
     lang: lang
   }));
 }

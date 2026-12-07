@@ -192,13 +192,20 @@ function samPayload(results, appliance = "induction") {
       pv_kw: e.solarInstalled === "yes" ? e.solarKW : 0,
       inverter_kw: e.solarInverterKW || 0,
       tilt: e.solarFacing === "flat" ? 0 : e.solarTilt,
+      mounting: e.solarMounting,
       azimuth: facing === undefined ? null : facing,
       battery_kwh: e.batteryInstalled === "yes" ? e.batteryKWh : 0,
       battery_power_kw: e.batteryPowerKW || 0,
       min_soc: e.batteryMinSoc
     },
     grid,
-    components: comps,
+    components: { ...comps, losses: comps.losses - A.SOILING_IN_SAM_LOSSES + A.SOILING_PCT[inp.newPv.cleaning || "monthly"] },
+    // the new panels: tilt and direction when the school gave them, else SAM faces them at the equator
+    new_pv: {
+      tilt: inp.newPv.facing === "flat" ? 0 : inp.newPv.tilt,
+      azimuth: (f => f === undefined ? null : f)({ north: 0, east: 90, south: 180, west: 270 }[inp.newPv.facing]),
+      mounting: inp.newPv.mounting
+    },
     targets: A.SAM_TARGETS
   };
 }
@@ -304,7 +311,7 @@ function SamCard({
   }, h("td", { style: { ...cell, textAlign: "left" } }, o.target + "%", o.target === out.cheapest_target && " ★"), o.unreachable ? h("td", {
     colSpan: 6,
     style: { ...cell, textAlign: "left" }
-  }, t("samUnreachable", lang)) : [h("td", { key: "p", style: cell }, n(o.panels), " (", o.new_pv_kw, " kW)"), h("td", { key: "b", style: cell }, n(o.batteries), " (", n(o.new_battery_kwh), " kWh)"), h("td", { key: "i", style: cell }, n(o.inverters)), h("td", { key: "c", style: cell }, money(o.capex)), h("td", { key: "g", style: cell }, money(avg(o.cost_monthly))), h("td", { key: "t", style: cell }, money(o.total_cost))]))))), out.other_kwh > 0 && p(t("samOther", lang, n(out.cooking_kwh), n(out.other_kwh)), "sam-other", { marginTop: 10 }), (j => j && p(t(j.flag ? "samOversize" : "samNoOversize", lang, j.jump_pct, j.limit_pct), "sam-oversize", {
+  }, t("samUnreachable", lang)) : [h("td", { key: "p", style: cell }, n(o.panels), " (", o.new_pv_kw, " kW)"), h("td", { key: "b", style: cell }, n(o.batteries), " (", n(o.new_battery_kwh), " kWh)"), h("td", { key: "i", style: cell }, n(o.inverters)), h("td", { key: "c", style: cell }, money(o.capex)), h("td", { key: "g", style: cell }, money(avg(o.cost_monthly))), h("td", { key: "t", style: cell }, money(o.total_cost))]))))), out.other_kwh > 0 && p(t("samOther", lang, n(out.cooking_kwh), n(out.other_kwh)), "sam-other", { marginTop: 10 }), (o => o && out.components.degradation > 0 && p(t("samAgeing", lang, out.components.degradation, out.components.years, o.target, o.coverage_last_year), "sam-ageing", { marginTop: 10 }))(out.options.find(o => !o.unreachable && o.coverage_last_year !== undefined && o.target === Math.max(...out.options.filter(x => !x.unreachable).map(x => x.target)))), (j => j && p(t(j.flag ? "samOversize" : "samNoOversize", lang, j.jump_pct, j.limit_pct), "sam-oversize", {
     marginTop: 10, color: j.flag ? colors.warning || colors.accent : colors.text
   }))(out.oversize_100), (r => r && p(r.error ? t("samYearsNone", lang) : r.worst_coverage >= 100 ? t("samYearsOk", lang, r.years[0], r.years[1]) : r.sized_for_worst && !r.sized_for_worst.unreachable ? t("samYearsWorst", lang, r.years[0], r.years[1], r.worst_year, r.worst_coverage, n(r.sized_for_worst.panels), n(r.sized_for_worst.batteries), money(r.sized_for_worst.capex), r.extra_capex_pct) : t("samYearsWorstNone", lang, r.years[0], r.years[1], r.worst_year, r.worst_coverage), "sam-years"))(out.real_years), p(t("samNotes", lang, out.components.panel_w, out.components.battery_kwh, out.components.inverter_kw, out.weather, out.simulations, out.seconds, out.components.years), "sam-notes", {
     fontSize: 12,

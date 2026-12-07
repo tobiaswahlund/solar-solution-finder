@@ -284,11 +284,12 @@ test("electricity answers: unreliable grid, price default and override", () => {
 
 // ---------- Knockouts and flags ----------
 
-test("low sunshine removes every solar option", () => {
+test("low sunshine removes the Scheffler dish but keeps the solar panels", () => {
   const r = run({ irradiance: flat(4.0) });
-  assert.equal(r.ghiKnockout, true);
-  assert.equal(r.solutions.length, 0);
-  assert.match(plain(E.generateRecommendation(r, "en")), /solar/i);
+  assert.equal(r.schefflerLowSun, true);
+  assert.equal(r.ghiKnockout, false);
+  assert.equal(byId(r, "scheffler_lpg"), undefined);
+  assert.ok(r.solutions.some(s => s.id === "pv"));
 });
 
 test("Scheffler is removed below 50 m² or with full shade", () => {
@@ -502,7 +503,7 @@ test("recommendation has no markdown, placeholders or bad values (EN and SW)", (
 });
 
 test("when nothing pays back, the advice is to keep the current fuel", () => {
-  const r = run({ monthlyFuelCost: 50000 }); // Scheffler saves a few hundred KES a year
+  const r = run({ monthlyFuelCost: 30000 }); // the solar options pay back after more than 30 years
   assert.ok(r.solutions[0].paybackYears > 30);
   assert.equal(r.noneEconomical, true);
   const en = plain(E.generateRecommendation(r, "en"));
@@ -513,7 +514,7 @@ test("when nothing pays back, the advice is to keep the current fuel", () => {
 });
 
 test("recommendation never quotes a payback longer than 30 years", () => {
-  const r = run({ monthlyFuelCost: 50000 });
+  const r = run({ monthlyFuelCost: 30000 });
   for (const lang of ["en", "sw"]) {
     const text = plain(E.generateRecommendation(r, lang));
     assert.match(text, /30/);

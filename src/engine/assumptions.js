@@ -8,7 +8,10 @@
 
 const ASSUMPTIONS = {
   // ---- Site & solar resource ----
-  GHI_KNOCKOUT: 4.5, //                     (#2) kWh/m²/day annual average; below this all solar is removed — TBC with ISC
+  // (#2) kWh/m²/day annual average; below this the Scheffler dish is removed (panels stay). A
+  // concentrator uses the direct sun only: about 5.5 kWh/m²/day of direct sun (DNI) is the usual
+  // floor for concentrating solar (Lovegrove & Stein 2012). Better tested on DNI; to confirm with ISC.
+  GHI_KNOCKOUT: 4.5,
   SCHEFFLER_MIN_SPACE_M2: 50, //            (#3) below this Scheffler is removed — confirmed by ISC
   SOLAR_WINDOW_START: 9, //                 (#19) hour; meals cooked in 9–16 count as solar
   SOLAR_WINDOW_END: 16, //                  (#19)
@@ -38,17 +41,33 @@ const ASSUMPTIONS = {
   DISH_REF_FIREWOOD_KG: 9.626,
   DISH_REF_PEOPLE: 427,
   DISH_REF_FACTOR: 0.85,
-  // Standard components for the SAM simulation (sam/ssf_sam.py has the same values). From the
-  // Yennenga study (Wahlund & Holm 2026, table 10): 250 W panel SEK 1,200, LFP battery 15.36 kWh
-  // SEK 35,000, 4 kW hybrid inverter (price: INVERTER_COST_PER_KW_KES). 1 SEK = 12.6 KES.
+  // Standard components for the SAM simulation (sam/ssf_sam.py has the same values) and the source
+  // of the quick estimate's prices below, so both use the same numbers. Equipment prices, before
+  // the 25% for mounting, wiring, transport and commissioning (install_fraction).
+  //   Panel: 250 W, SEK 1,200 (Yennenga study, Wahlund & Holm 2026, table 2). 1 SEK = 12.6 KES.
+  //   LFP battery 15.36 kWh (51.2 V 300 Ah): KES 250,000 in Kenyan shops 2026 (Betech Solarmax
+  //     KES 250,000; SolarShop Felicity 15 kWh KES 253,000). The study paid SEK 35,000 (KES 441,800)
+  //     in Burkina Faso.
+  //   Hybrid inverter 5 kW: KES 140,000 in Kenyan shops 2026 with VAT (Kenya Tech Store Deye 5 kW
+  //     KES 133,500; TDK Growatt SPF 5000 ES KES 149,640). The study used 4 kW units, no price.
   SAM_COMPONENTS_KES: {
     panel_w: 250, panel_price: 15150,
-    battery_kwh: 15.36, battery_price: 441800, battery_c_rate: 0.5, battery_min_soc: 10,
-    inverter_kw: 4, inverter_price: 160000,
+    battery_kwh: 15.36, battery_price: 250000, battery_c_rate: 0.5, battery_min_soc: 10,
+    inverter_kw: 5, inverter_price: 140000,
     install_fraction: 0.25, years: 30, battery_life: 15, inverter_life: 15,
+    // upkeep a year as a share of the installed price: cleaning, two service visits, spares
+    // (GET.invest 2019, 50 kWp PV and battery at a Ugandan hospital: 1.5%)
+    om_share: 0.015,
     battery_replace: 0.60, inverter_replace: 0.80, // same as BATTERY/INVERTER_REPLACEMENT_FACTOR
-    tilt: 10, dc_ac_ratio: 1.2, losses: 14
+    tilt: 10, dc_ac_ratio: 1.2, losses: 14,
+    degradation: 0.5 //                     % less from the panels each year: SAM's PVWatts default (NREL, Jordan & Kurtz 2013)
   },
+  // Dust on the panels, % of the year's output lost, by how often they are cleaned. SAM's 14% losses
+  // hold 2% for dust. Panels cleaned now and then lose at least 3-4% (Ilse et al. 2019, Joule);
+  // panels left 90 days in Mombasa lost about 13% (Technical University of Mombasa 2025, estimated
+  // from photos). Blank = monthly.
+  SOILING_PCT: { weekly: 2, monthly: 4, rarely: 8 },
+  SOILING_IN_SAM_LOSSES: 2,
   SAM_SERVER_URL: "http://127.0.0.1:8765",
   SAM_TARGETS: [100, 99, 95, 90, 80, 70],
   // ---- The school's other electricity use (lights, computers, pumps...), for SAM ----
@@ -84,14 +103,18 @@ const ASSUMPTIONS = {
   SCHEFFLER_DISH_OUTPUT_MJ_DAY: 130, //     informational, 120–140
   LPG_DISPLACED_KG_PER_DISH_YR: 900, //     informational, 18 × 50 kg cylinders
 
-  // ---- Solar PV (market estimates, need vendor quotes) ----
-  PV_COST_PER_KW_KES: 200000, //            (#16b) panels + mounting, installed
-  BATTERY_COST_PER_KWH_KES: 40000, //       (#16c) LFP installed
-  INVERTER_COST_PER_KW_KES: 40000, //       (#16d)
+  // ---- Solar PV: equipment prices from the standard components above (same as SAM) ----
+  PV_COST_PER_KW_KES: 60600, //             (#16b) 250 W panel KES 15,150 = KES 60,600 per kW (was 200,000, no source)
+  BATTERY_COST_PER_KWH_KES: 16276, //       (#16c) KES 250,000 / 15.36 kWh (was 40,000)
+  INVERTER_COST_PER_KW_KES: 28000, //       (#16d) KES 140,000 / 5 kW (was 40,000)
   BOS_FRACTION: 0.25, //                    (#16e) mounting, wiring, transport, commissioning
   PV_DERATE: 0.80, //                       temperature, wiring, inverter, soiling losses
   INVERTER_OVERSIZE: 1.1,
-  PV_OPEX_PER_KW_KES: 5000, //              per year
+  // Upkeep a year: 1.5% of the installed price of panels, battery and inverter (GET.invest 2019,
+  // Ugandan hospital; NREL ATB 2024 gives about USD 19 per kW a year for commercial PV). Was
+  // KES 5,000 per kW plus KES 30,000 or 20,000 a year, no source. Schools often skip upkeep, and
+  // unfunded upkeep is the main reason solar at schools and clinics fails (World Bank/ESMAP 2010).
+  PV_OPEX_SHARE: 0.015,
   PV_LIFESPAN_YRS: 30, //                   (#8)
   // LFP: 4,000-6,000 cycles, one a day = 11-16 years; NREL ATB 15 years. Schools in practice run
   // equipment until it fails (Devex 2019, Uganda Auditor General 2016), so the useful life is used.
@@ -111,8 +134,6 @@ const ASSUMPTIONS = {
   PV_DEFAULT_COVERAGE: 90, //               percent
   PV_MIN_COVERAGE: 10, //                   lowest custom value accepted
   PV_BATTERY_STORAGE_SHARE: 0.6, //         battery = coverage × 60% of daily energy (placeholder until SAM simulation)
-  PV_BATTERY_OPEX_FIXED_KES: 30000, //      per year, full coverage
-  PV_HYBRID_OPEX_FIXED_KES: 20000, //       per year, with LPG backup kept
 
   // ---- Induction (mandatory for PV cooking) ----
   INDUCTION_BURNER_COST_KES: 125000, //     (#26) per 5–10 kW commercial unit
@@ -120,11 +141,11 @@ const ASSUMPTIONS = {
   MIN_INDUCTION_BURNERS: 2,
   // Commercial cooking equipment lasts 10-15 years (Kitchenall 2024); no Kenya-specific source
   INDUCTION_BURNER_LIFESPAN_YRS: 10, //     was 6 (no source)
-  INDUCTION_BURNER_REPLACEMENT_FACTOR: 0.85,
+  INDUCTION_BURNER_REPLACEMENT_FACTOR: 1.0, // no sign of falling prices for hobs (was 0.85)
   INDUCTION_COOKWARE_SET_COST_KES: 200000, // (#27) per set
   DINERS_PER_COOKWARE_SET: 400,
   INDUCTION_COOKWARE_LIFESPAN_YRS: 15,
-  COOKWARE_REPLACEMENT_FACTOR: 0.80,
+  COOKWARE_REPLACEMENT_FACTOR: 1.0, //     steel pots: no price fall (was 0.80)
   INDUCTION_EFFICIENCY: 0.90, //            (#29) informational
   // Induction kitchen sizing and the hourly load for SAM (src/engine/hourly.js)
   INDUCTION_POT_EFFICIENCY: 0.85, //        electricity to heat in the pot

@@ -53,7 +53,7 @@ class Search(unittest.TestCase):
         self.assertGreaterEqual(by[90]["capex"], by[70]["capex"])
         # cooking after sunset needs a battery for 100%
         self.assertGreaterEqual(by[100]["batteries"], 1)
-        # inverters cover the cooking peak (8 kW / 4 kW)
+        # inverters cover the cooking peak (8 kW / 5 kW)
         self.assertGreaterEqual(by[100]["inverters"], 2)
 
     def test_existing_solar_and_battery_count(self, *_):
@@ -61,10 +61,18 @@ class Search(unittest.TestCase):
         self.assertGreater(r["current"]["coverage"], 40)
         self.assertEqual(r["current"]["panels"], 0)
 
+    def test_new_panels_follow_the_school_roof(self, *_):
+        base = ssf_sam.School(payload())
+        west = ssf_sam.School(payload(new_pv={"tilt": 30, "azimuth": 270, "mounting": "roof"}))
+        ground = ssf_sam.School(payload(new_pv={"mounting": "ground"}))
+        self.assertEqual((west.new_tilt, west.new_azimuth), (30, 270))
+        self.assertLess(sum(west.new_profile), sum(base.new_profile))  # steep and facing west
+        self.assertGreater(sum(ground.new_profile), sum(base.new_profile))  # cooler on an open frame
+
     def test_peak_from_page_sets_the_inverters(self, *_):
         s = ssf_sam.School(payload(peak_kw=27, appliance="ecooker"))
         self.assertEqual(s.peak, 27)
-        self.assertGreaterEqual(s.inverters_for(0), 7)  # 27 kW / 4 kW
+        self.assertGreaterEqual(s.inverters_for(0), 6)  # 27 kW / 5 kW
 
     def test_fewer_panels_never_cover_more(self, *_):
         s = ssf_sam.School(payload())

@@ -52,7 +52,21 @@ function normalizeInputs(raw) {
   const inp = normalizeInputsBase(raw);
   inp.customDishes = resolveCustomDishes(inp);
   inp.otherUse = normalizeOtherUse(raw);
+  inp.newPv = normalizeNewPv(raw);
   return inp;
+}
+
+// The new panels SAM sizes: where they go, which way they face, their tilt and how often they are
+// cleaned. All optional (advanced mode); blank means facing the equator at 10 degrees on a roof.
+const PANEL_CLEANING = ["weekly", "monthly", "rarely"];
+function normalizeNewPv(raw) {
+  const tilt = (n => n !== null && n >= 0 ? n : null)(toNumber(raw.newPvTilt, null));
+  return {
+    mounting: ["roof", "ground"].includes(raw.newPvMounting) ? raw.newPvMounting : null,
+    facing: ["north", "east", "south", "west", "flat"].includes(raw.newPvFacing) ? raw.newPvFacing : null,
+    tilt: tilt !== null && tilt <= 90 ? tilt : null,
+    cleaning: PANEL_CLEANING.includes(raw.panelCleaning) ? raw.panelCleaning : null
+  };
 }
 
 function normalizeInputsBase(raw) {
@@ -619,7 +633,7 @@ function calculatePV(inp, demand, baseline, curr, coveragePercent = inp.pvCovera
     curr);
 
   const solarFraction = coverage;
-  const annualOpex = kesToLocal(pvKW * A.PV_OPEX_PER_KW_KES + (full ? A.PV_BATTERY_OPEX_FIXED_KES : A.PV_HYBRID_OPEX_FIXED_KES), curr);
+  const annualOpex = kesToLocal((pvCapexKES + batteryCapexKES + inverterCapexKES + bosKES) * A.PV_OPEX_SHARE, curr);
   const econ = economics({
     capex, annualOpex, solarFraction,
     annualFuelCost: baseline.annualFuelCost,
@@ -784,16 +798,18 @@ function calculateResults(rawInputs) {
     ...(co2 => ({ annualCO2: co2.annual, co2Missing: co2.missing }))(calculateBaselineCO2(inp, demand.schoolMonths))
   };
 
-  const ghiKnockout = inp.ghi < A.GHI_KNOCKOUT;
-  const schefflerKnockout = inp.usableSpace < A.SCHEFFLER_MIN_SPACE_M2;
+  // Too little sun removes only the Scheffler dish, which uses the direct sun alone. Solar panels
+  // work wherever there is daylight (Germany has about 3 kWh/m2 a day) and are sized on the sun
+  // there is, so they are always shown (World Bank 2020, Global Photovoltaic Power Potential).
+  const lowSun = inp.ghi < A.GHI_KNOCKOUT;
+  const schefflerKnockout = lowSun || inp.usableSpace < A.SCHEFFLER_MIN_SPACE_M2;
 
   const solutions = [];
-  if (!ghiKnockout) {
-    if (!schefflerKnockout) solutions.push(calculateScheffler(inp, demand, baseline, curr));
-    for (const appliance of ["induction", "ecooker"]) {
-      for (const c of inp.pvCoverages) solutions.push(calculatePV(inp, demand, baseline, curr, c, appliance));
-    }
+  if (!schefflerKnockout) solutions.push(calculateScheffler(inp, demand, baseline, curr));
+  for (const appliance of ["induction", "ecooker"]) {
+    for (const c of inp.pvCoverages) solutions.push(calculatePV(inp, demand, baseline, curr, c, appliance));
   }
+  const ghiKnockout = solutions.length === 0;
   solutions.sort((a, b) => a.costPerMeal - b.costPerMeal);
   addOpportunityCost(solutions, curr);
   // Economical = pays back within the assessment horizon
@@ -815,6 +831,7 @@ function calculateResults(rawInputs) {
     annualCO2Baseline: Math.round(baseline.annualCO2),
     co2Missing: baseline.co2Missing, // fuels whose CO2 could not be counted (no amount entered)
     ghiKnockout,
+    schefflerLowSun: lowSun,
     schefflerKnockout,
     solutions,
     noneEconomical: solutions.length > 0 && !anyPayback,

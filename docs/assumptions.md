@@ -38,8 +38,9 @@ Energy per serving of each dish relative to the others, rice = 0.85. Source: a w
 | Stew/meat | 9.3 kg (vegetables and beef) | 0.82 | 🟡 |
 | Greens | 4.6 kg (cabbage, sukuma) | 0.41 | 🟡 |
 | Chapati | no source | 0.70 | 🔴 |
-| Cassava/Potatoes | no source | 0.50 | 🔴 |
-| Eggs | no source | 0.30 | 🔴 |
+| Potatoes | MECS 2023 table 16 (homes, electricity per person) | 0.74 | 🟡 |
+| Cassava | MECS 2023 table 16 (tubers) | 0.57 | 🟡 |
+| Eggs | MECS 2023 table 16 | 0.45 | 🟡 |
 
 Earlier values (no source): ugali and beans 1.30, makande 1.25, stew 0.90, greens 0.50, porridge 0.40, tea 0.25.
 
@@ -80,9 +81,9 @@ Earlier values (no source): ugali and beans 1.30, makande 1.25, stew 0.90, green
 
 | # | Assumption | Value | Status |
 |---|-----------|-------|--------|
-| 16b | PV installed | KES 200k/kW | 🟡 Needs quotes |
-| 16c | LFP battery | KES 40k/kWh | 🟡 Needs quotes |
-| 16d | Inverter | KES 40k/kW | 🟡 Needs quotes |
+| 16b | PV panels | KES 60.6k/kW (standard panel, same as SAM) | 🟡 |
+| 16c | LFP battery | KES 16.3k/kWh (Kenyan shops 2026) | ✅ |
+| 16d | Inverter | KES 28k/kW (Kenyan shops 2026) | ✅ |
 | 16e | BOS + install | 25% | 🟡 |
 | — | PV derate | 0.80 | ✅ |
 | 8 | Panel life | 30 yr | ✅ |
@@ -217,10 +218,10 @@ These numbers were already used by the calculations but were not in this registe
 | Assumption | Value | Status |
 |---|---|---|
 | Standard panel | 250 W, SEK 1,200 (KES 15,150), Yennenga study table 10 | 🟡 |
-| Standard battery | LFP 15.36 kWh, SEK 35,000 (KES 441,800), 0.5C, down to 10%, Yennenga study | 🟡 |
-| Standard hybrid inverter | 4 kW, KES 160,000 (KES 40,000 per kW; no price in the study) | 🔴 |
+| Standard battery | LFP 15.36 kWh, KES 250,000 (Kenyan shops 2026), 0.5C, down to 10% | ✅ |
+| Standard hybrid inverter | 5 kW, KES 140,000 (Kenyan shops 2026) | ✅ |
 | Installation | 25% of the equipment | 🟡 |
-| Panels | facing the equator, 10° tilt, PVWatts losses 14%, DC/AC 1.2 | 🟡 |
+| Panels | on a roof facing the equator at 10° unless the school says; PVWatts losses 14% with dust by cleaning (2/4/8%); DC/AC 1.2; 0.5% less a year | 🟡 |
 | Weather | PVGIS typical year; monthly averages without internet (no cloudy days) | 🟡 |
 | Battery and inverter life | 15 years, replaced at 60% and 80% of today's price; 30-year cost undiscounted | 🟡 |
 | Load | cooking only | 🟡 |
@@ -265,7 +266,7 @@ Used only when the school leaves the answer blank; listed on the results page. S
 | Scheffler O&M | KES 15,000/dish/yr + KES 60,000/yr | 🟡 |
 | Scheffler solar fraction, other meal patterns | 35% | 🟡 |
 | PV inverter oversize | 1.1 × array | 🟡 |
-| PV O&M | KES 5,000/kW/yr + KES 30,000 (full coverage) or 20,000 (with LPG) /yr | 🟡 |
+| PV upkeep | 1.5% of the installed price a year (GET.invest 2019), in the app and SAM | ✅ |
 | PV coverage | User choice: Full (100%), 95, 90 (default), 85% or custom 10–100%. Solar share = coverage | ✅ |
 | PV array | Full: daily kWh ÷ (least sunny month × 0.8). Below 100%: coverage × daily kWh ÷ (annual average × 0.8) | 🟡 |
 | PV battery | coverage × 60% of daily energy. Placeholder until SAM simulation sets autonomy | 🟡 |

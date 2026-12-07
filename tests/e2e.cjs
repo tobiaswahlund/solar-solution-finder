@@ -561,10 +561,10 @@ test("other electricity use: file or estimate, sent to SAM with the 99/100% chec
   await page.route(/127\.0\.0\.1:8765\/simulate/, r => {
     sent = JSON.parse(r.request().postData());
     const opt = (target, panels, batteries, capex) => ({ target, panels, batteries, inverters: 3, new_pv_kw: panels / 4, new_battery_kwh: batteries * 15.36,
-      coverage: target, capex, cost_monthly: new Array(12).fill(100), total_cost: capex * 2, grid_kwh_monthly: new Array(12).fill(1) });
+      coverage: target, coverage_last_year: target - 3, capex, cost_monthly: new Array(12).fill(100), total_cost: capex * 2, grid_kwh_monthly: new Array(12).fill(1) });
     r.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({
       weather: "PVGIS typical year", simulations: 80, seconds: 9, cheapest_target: 99, load_kwh: 30000, cooking_kwh: 20000, other_kwh: 10000,
-      components: { panel_w: 250, battery_kwh: 15.36, inverter_kw: 4, years: 30 },
+      components: { panel_w: 250, battery_kwh: 15.36, inverter_kw: 4, years: 30, degradation: 0.5 },
       current: { grid_kwh: 30000, cost_monthly: new Array(12).fill(70000), coverage: 0 },
       oversize_100: { jump_pct: 60, flag: true, limit_pct: 25 },
       real_years: { years: [2005, 2023], worst_year: 2011, worst_coverage: 97.4, sized_for_worst: opt(100, 300, 9, 9000000), extra_capex_pct: 80 },
@@ -591,6 +591,12 @@ test("other electricity use: file or estimate, sent to SAM with the 99/100% chec
       await p.getByTestId("appliance-hours-a1").fill("4");
       await p.getByTestId("appliance-a1").locator("select").selectOption("evening");
       assert.match(await p.getByTestId("other-use-result").innerText(), /at most 1 kW in one hour/);
+      // where new panels would go: a west-facing roof at 20 degrees, rarely cleaned
+      const pv = p.getByTestId("new-pv").locator("select");
+      await pv.nth(0).selectOption("roof");
+      await pv.nth(1).selectOption("west");
+      await p.getByTestId("new-pv-tilt").fill("20");
+      await pv.nth(2).selectOption("rarely");
     }
   });
   await page.getByText("Recommendation", { exact: true }).waitFor();
@@ -600,6 +606,9 @@ test("other electricity use: file or estimate, sent to SAM with the 99/100% chec
   await page.getByTestId("sam-result").waitFor();
   assert.equal(sent.other_load_kw.length, 8760);
   assert.equal(Math.max(...sent.other_load_kw), 1);
+  assert.deepEqual(sent.new_pv, { tilt: 20, azimuth: 270, mounting: "roof" });
+  assert.equal(sent.components.losses, 20); // SAM's 14% with 8% dust instead of 2%
+  assert.match(await page.getByTestId("sam-ageing").innerText(), /0\.5% less electricity each year.*in year 30 the 100% option covers 97%/);
   assert.match(await page.getByTestId("sam-other").innerText(), /20,000 kWh of cooking and 10,000 kWh of the school's other electricity/);
   assert.match(await page.getByTestId("sam-oversize").innerText(), /100% costs 60% more upfront than 99%/);
   assert.match(await page.getByTestId("sam-years").innerText(), /worst year is 2011, when the 100% system covers 97\.4%\. Reaching 100% even in 2011 takes 300 panels and 9 batteries/);
